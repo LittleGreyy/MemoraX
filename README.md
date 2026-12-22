@@ -74,6 +74,27 @@ MemoraX 公开接口目前只有三个:
 - 不把聊天记录直接塞进 prompt 冒充记忆
 - 预置的历史数据,答辩时要如实说明哪些是预置、哪些是实时产生
 
+## 代码结构
+
+```
+src/
+├── memorax_client.py   MemoraX 客户端：add / 轮询 / search（1 号）
+└── memory_store.py     记忆协议层：四个域 / 交接包 / 冲突账本（1 号）
+```
+
+1 号已经把地基搭好。2 号、3 号不要直接碰 HTTP,统一调 `MemoryStore`:
+
+```python
+from src.memory_store import MemoryStore
+
+store = MemoryStore()                       # 自动读 .env 里的 Key
+store.write_core("预算 3000", agent_id="researcher", session_id="s1", fact_key="budget")
+hits = store.search_core("预算多少？")       # 结果已过冲突账本过滤
+store.write_handoff(from_agent="researcher", to_agent="pm", session_id="s1", packet={...})
+```
+
+地基函数清单见 `src/memory_store.py` 顶部注释。
+
 ## 约定
 
 - API Key 只放本地 `.env`(已被 `.gitignore` 忽略),绝不提交仓库、不发群里。

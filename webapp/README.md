@@ -114,6 +114,12 @@ python webapp/server.py --live --port 8765
 | `22-step4-viewpoint-writer.png` | 写作 Agent 视角 |
 | `23-declare-modal.png` | 数据声明弹窗（预置 / 现场 / 当前模式 / 边界） |
 | `25-step4-full.png` | 第 4 步整页长图 |
+| `26-core-band-3d-step0.png` | 首屏 3D 记忆核心带：共享核心点云球 + 三 Agent 倾斜轨道（第 0 步） |
+| `27-core-band-3d-conflict.png` | 冲突态：核心带变琥珀、球体裂开、3000 vs 8000 对峙 |
+| `28-core-band-3d-resolved.png` | 已裁决态：回松绿，旧说法虚线圆、胜者实线圈标「采信」 |
+| `29-timeline.png` | 时间轴视图：21 天回放（三泳道 + 滑块 + 图例） |
+| `30-dark-core-band.png` / `31-dark-network.png` | 深色主题：核心带与记忆网络 |
+| `32-card-onepager.png` | 一页纸记忆说明卡（A4，第 4 步状态） |
 
 ## 边界（没越界）
 

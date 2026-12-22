@@ -766,7 +766,7 @@ button.chain-node:hover { border-color: var(--forest-2); box-shadow: 0 2px 10px 
 .modal .note { background: var(--paper); border: 1px solid var(--line); border-radius: 11px; padding: 11px 13px; font-size: 13.5px; color: var(--ink-2); }
 .modal .note b { color: var(--ink); }
 
-#toast-root { position: fixed; right: 22px; bottom: 22px; z-index: 80; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; pointer-events: none; }
+#toast-root { position: fixed; right: 20px; bottom: 20px; z-index: 80; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; pointer-events: none; }
 .toast {
   pointer-events: auto; background: #14211d; color: #f1f4ef; border-radius: 12px; padding: 10px 16px;
   font-size: 13.5px; box-shadow: var(--shadow-lg); display: flex; align-items: center; gap: 9px;
@@ -777,7 +777,7 @@ button.chain-node:hover { border-color: var(--forest-2); box-shadow: 0 2px 10px 
 .toast .t-dot { width: 8px; height: 8px; border-radius: 50%; background: #f0b369; flex: none; }
 .toast-act { border: 1px solid rgba(255, 255, 255, .28); background: rgba(255, 255, 255, .1); color: #f3f6f1; border-radius: 8px; padding: 4px 10px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
 .toast-act:hover { background: rgba(255, 255, 255, .2); }
-@keyframes toastIn { from { transform: translateY(10px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes toastIn { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
 
 /* 加载态 */
 .is-busy { position: relative; pointer-events: none; }
@@ -1322,3 +1322,7 @@ button:focus-visible, .tab:focus-visible, .step:focus-visible, .fact-chip:focus-
 .tab[data-view="conflict"] .ico { stroke-width: 1.9; }
 .tab[data-view="network"] .ico { stroke-width: 1.9; }
 .tab .ico { width: 16px; height: 16px; }
+
+/* toast 单行显示，超长省略，避免遮太多 */
+.toast { max-width: min(420px, 88vw); white-space: nowrap; }
+.toast > span:not(.t-dot) { overflow: hidden; text-overflow: ellipsis; }

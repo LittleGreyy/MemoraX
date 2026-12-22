@@ -1348,9 +1348,9 @@
       const r = await api("POST", "/api/demo/step", { action });
       state.busy = false;
       applyState(r.state);
-      if (action === "handoff") toast("交接完成：pm → writer 的交接包已写入，写作 Agent 写下 2 条现场事实", "ok");
-      if (action === "conflict") toast("1 号协议层自动检出冲突：budget 出现 3000 / 8000 两种说法", "ok", { label: "去看看 →", view: "conflict" });
-      if (action === "outcome") toast("结果已更新：旧结论标失效，v2 定稿写入，被取代的草稿软删除", "ok", { label: "看引用溯源 →", view: "provenance" });
+      if (action === "handoff") toast("交接完成：pm → writer 的交接包已写入", "ok");
+      if (action === "conflict") toast("自动检出冲突：budget 出现 3000 / 8000 两种说法", "ok", { label: "去看看 →", view: "conflict" });
+      if (action === "outcome") toast("结果已更新：v2 定稿写入，旧结论失效", "ok", { label: "看引用溯源 →", view: "provenance" });
     } catch (e) {
       state.busy = false;
       if (trigger) trigger.disabled = false;
@@ -1377,7 +1377,7 @@
       state.busy = false;
       applyState(r.state);
       state.judge.winner = j.winner;
-      toast("裁决已写回：新记录标记 supersedes=" + currentConflictKey() + "，旧说法检索时被屏蔽", "ok");
+      toast("裁决已写回：supersedes=" + currentConflictKey() + "，旧说法检索时被屏蔽", "ok");
     } catch (e) {
       state.busy = false;
       j.error = e.message + (e.hint ? "（" + e.hint + "）" : "");

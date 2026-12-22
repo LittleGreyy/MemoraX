@@ -294,6 +294,8 @@ class MemoryStore:
         conditions = [{"app_id": {"eq": APP_ID}}]
         if agent_id:
             conditions.append({"agent_id": {"eq": agent_id}})
+        # 文档规定 top_k 取值 1~50，本地放大的候选数也要压回范围内
+        top_k = max(1, min(int(top_k), 50))
         return self.client.search(user_id, query, top_k=top_k,
                                   filters={"and": conditions})
 

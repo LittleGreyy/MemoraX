@@ -38,7 +38,9 @@ class FakeMemorax:
         return f"task-{self.n}"
 
     def search(self, user_id, query, *, top_k=5, mode="fast", output_mode="summary", filters=None):
-        self.calls.append(("search", user_id, filters))
+        # 文档：top_k 取值 1~50，越界服务端会 422
+        assert 1 <= top_k <= 50, f"top_k 越界: {top_k}"
+        self.calls.append(("search", user_id, top_k, filters))
         out = [m for m in self.mems if m["user_id"] == user_id]
         for cond in (filters or {}).get("and", []):
             for field in ("app_id", "agent_id", "session_id"):
@@ -79,9 +81,15 @@ class MemoryLayerTest(unittest.TestCase):
 
     def test_search_uses_documented_filters_only(self):
         self.store.search_core("预算")
-        _, user_id, filters = self.fake.calls[-1]
+        _, user_id, top_k, filters = self.fake.calls[-1]
         self.assertEqual(user_id, "t7-shared")
         self.assertEqual(filters, {"and": [{"app_id": {"eq": "t7-agent-memory"}}]})
+        self.assertTrue(1 <= top_k <= 50)
+
+    def test_detect_conflict_keeps_candidate_top_k_in_documented_range(self):
+        self.store.detect_conflict("budget", "8000", top_k=40)  # 本地会放大到 80，必须压回 50
+        _, _, top_k, _ = self.fake.calls[-1]
+        self.assertEqual(top_k, 50)
 
     def test_private_domain_isolated(self):
         self.assertEqual(len(self.store.search_private("researcher", "草稿")), 1)

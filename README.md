@@ -63,6 +63,7 @@ MemoraX 公开接口目前只有三个:
 - **没有删除、更新、用户画像接口。** 软删除、冲突裁决、权限控制全部在我们自己的协议层做,别在答辩里说"调了删除接口"。
 - **写入是异步的**,必须等 `status: success` 再检索,否则现场会搜出空结果。
 - **检索过滤只支持** `agent_id`、`app_id`、`session_id`、`mem_type`、`created_at`。自定义字段要在检索返回后由应用层过滤。
+- **Add 没有 `mem_type` 参数**（按开发者文档 v0.1.0 核对过）：记忆分类是 MemoraX 自己抽的 `categories`，不是调用方写的。所以域隔离用 `user_id` + `metadata` 打标，检索时本地过滤。
 - **时间一律转绝对时间入库**,「上周」「昨天」入库即失真。
 
 ## 红线
@@ -79,7 +80,10 @@ MemoraX 公开接口目前只有三个:
 ```
 src/
 ├── memorax_client.py   MemoraX 客户端：add / 轮询 / search（1 号）
-└── memory_store.py     记忆协议层：四个域 / 交接包 / 冲突账本（1 号）
+└── memory_store.py     记忆协议层：四个域 / 交接包 / 冲突账本 / 容量淘汰（1 号）
+tests/
+└── test_memory_layer.py  离线测试：假服务按文档建模，不烧配额
+.env.example             环境变量样例（复制为 .env 填 Key）
 ```
 
 1 号已经把地基搭好。2 号、3 号不要直接碰 HTTP,统一调 `MemoryStore`:
@@ -93,7 +97,15 @@ hits = store.search_core("预算多少？")       # 结果已过冲突账本过�
 store.write_handoff(from_agent="researcher", to_agent="pm", session_id="s1", packet={...})
 ```
 
-地基函数清单见 `src/memory_store.py` 顶部注释。
+地基函数清单见 `src/memory_store.py` 顶部注释。补充几条 2 号、3 号会用到的：
+
+- `store.detect_conflict(fact_key, claim)` — 写新事实前查有没有别的说法，返回旧说法列表
+- `store.record_conflict(fact_key=, claim=, source=, agent_id=)` — 登记两条冲突说法
+- `store.resolve_conflict(fact_key=, winner_index=, resolver=, reason=, session_id=)` — 裁决定胜负，会把结果写成一条带 `supersedes` 的新记忆
+- `store.forget(fact_key)` / `store.enforce_capacity()` — 软删除 / 超容量淘汰最旧
+- `store.ledger` — 账本原文（`conflicts` 冲突、`archived` 遗忘、`facts` 索引），3 号可视化读这里
+
+跑离线测试（不需要 Key、不调真实接口）：`python -m unittest tests.test_memory_layer -v`
 
 ## 约定
 

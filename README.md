@@ -80,11 +80,34 @@ MemoraX 公开接口目前只有三个:
 ```
 src/
 ├── memorax_client.py   MemoraX 客户端：add / 轮询 / search（1 号）
-└── memory_store.py     记忆协议层：四个域 / 交接包 / 冲突账本 / 容量淘汰（1 号）
+├── memory_store.py     记忆协议层：四个域 / 交接包 / 冲突账本 / 容量淘汰 / 预置声明（1 号）
+└── fake_memorax.py     离线假服务：按文档 v0.1.0 建模，只给测试和 --dry-run 用
 tests/
 └── test_memory_layer.py  离线测试：假服务按文档建模，不烧配额
+scripts/
+├── seed_history.py     预置历史种子：调研→产品→写作 21 天 16 条事实 + 2 份交接 + 4 条私有（全为预置剧本数据）
+└── smoke_test.py       全链路冒烟：写入→检索→冲突→裁决→遗忘→容量→预置→重载
 .env.example             环境变量样例（复制为 .env 填 Key）
 ```
+
+常用命令（都不需要 Key）：
+
+```bash
+python -m unittest tests.test_memory_layer -v   # 单元测试（29 个）
+python scripts/smoke_test.py --dry-run          # 全链路冒烟，假服务 + 临时账本
+python scripts/seed_history.py --list           # 看预置历史清单（不写）
+python scripts/seed_history.py --dry-run        # 假服务走一遍灌入，临时账本
+```
+
+拿到 Key、在 `.env` 填好 `MEMORAX_API_KEY` 之后：
+
+```bash
+python scripts/smoke_test.py                    # 真服务冒烟：独立 app_id=t7-agent-memory-smoke，不碰演示数据
+python scripts/seed_history.py                  # 真写预置历史（幂等可续跑，写一条记一条）
+```
+
+账本 `conflict_ledger.json` 默认在仓库根目录（已 gitignore，是运行时状态）；冒烟脚本用独立的
+`conflict_ledger.smoke.json`，和演示数据分开。
 
 1 号已经把地基搭好。2 号、3 号不要直接碰 HTTP,统一调 `MemoryStore`:
 
@@ -92,20 +115,32 @@ tests/
 from src.memory_store import MemoryStore
 
 store = MemoryStore()                       # 自动读 .env 里的 Key
-store.write_core("预算 3000", agent_id="researcher", session_id="s1", fact_key="budget")
+store.write_core("预算 3000", agent_id="researcher", session_id="s1",
+                 fact_key="budget", source="访谈1", claim="3000")  # 自动查重/登记冲突
 hits = store.search_core("预算多少？")       # 结果已过冲突账本过滤
 store.write_handoff(from_agent="researcher", to_agent="pm", session_id="s1", packet={...})
+memory = store.recall("pm", "预算")          # 一次拿回 core / handoff / private 三类
 ```
 
 地基函数清单见 `src/memory_store.py` 顶部注释。补充几条 2 号、3 号会用到的：
 
-- `store.detect_conflict(fact_key, claim)` — 写新事实前查有没有别的说法，返回旧说法列表
-- `store.record_conflict(fact_key=, claim=, source=, agent_id=)` — 登记两条冲突说法
-- `store.resolve_conflict(fact_key=, winner_index=, resolver=, reason=, session_id=)` — 裁决定胜负，会把结果写成一条带 `supersedes` 的新记忆
-- `store.forget(fact_key)` / `store.enforce_capacity()` — 软删除 / 超容量淘汰最旧
-- `store.ledger` — 账本原文（`conflicts` 冲突、`archived` 遗忘、`facts` 索引），3 号可视化读这里
+- `store.write_core(..., fact_key=, claim=)` — 带 `fact_key` 时**自动**查同 key 的不同说法并登记进账本；有冲突时 `store.last_conflict` 就是账本条目（`None` 表示没有）。灌数据不想多一次检索可传 `check_conflict=False`
+- `store.detect_conflict(fact_key, claim)` — 只查不登记，返回旧说法列表
+- `store.record_conflict(fact_key=, claim=, source=, agent_id=)` — 手动登记一条说法（同一说法去重）
+- `store.resolve_conflict(fact_key=, winner_index=, resolver=, reason=, session_id=)` — 裁决定胜负，把结果写成一条带 `supersedes` 的新记忆；裁决后如果又出现**不同**说法会重开一轮冲突（上一轮归档到 `history`），如果又出现**相同**说法不算冲突、照常可见
+- `store.forget(fact_key)` / `store.enforce_capacity(max_facts=)` — 软删除 / 超容量淘汰最旧（按 fact_key 计，上限 30）
+- `store.list_facts()` — 可见事实列表（每条带 `status`: active / conflict / resolved，`preset` 标记预置，`claims` 冲突两边说法）
+- `store.ledger_snapshot()` — 账本只读快照 + `summary`（事实数、未决/已裁决冲突数、已遗忘数、容量、预置条数）
+- `store.can_read(agent_id, hit)` — 读权限校验（核心所有人可读，私有仅本人，交接包仅接手方）
+- `store.mark_seeded(seed_name, item)` / `store.is_seeded(item)` — 预置历史声明，答辩对账用
+- `store.recall(agent_id, query)` — 2 号首选：一次返回 `{"core": [...], "handoff": [...], "private": [...]}`
 
-跑离线测试（不需要 Key、不调真实接口）：`python -m unittest tests.test_memory_layer -v`
+### 预置历史数据（答辩必须声明）
+
+`scripts/seed_history.py` 写入的是**演示剧本的预置数据**，不是真实调研或真实用户反馈：
+16 条核心事实（调研 7 / 产品 6 / 写作 3）、2 份交接包（researcher→pm、pm→writer）、4 条私有草稿。
+每条都带 `metadata.origin="preset:demo-history-v1"` 和过去的 `timestamp`（第 1–20 天），
+本地账本 `seeded` 段逐条记账，`list_facts()` 里 `preset=True`。现场由 2 号编排实时产生的记忆不带 `origin`。
 
 ## 约定
 

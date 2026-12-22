@@ -1,13 +1,12 @@
 """记忆层离线测试：不连真实 MemoraX，用一个按开发者文档 v0.1.0 建模的假服务。
 
 运行：python -m unittest tests.test_memory_layer -v
-假服务故意做得很"严"：
+假服务（src/fake_memorax.py）故意做得很"严"：
 - add 的签名只有文档里有的参数（没有 mem_type，多传就 TypeError）
 - search 只认文档支持的 filters 字段（app_id / agent_id / session_id），不认 metadata 键
 - 返回条数不做 top_k 截断（文档说 top_k 是每路召回数、两路合计可达 2*top_k）
 """
 
-import copy
 import json
 import os
 import sys
@@ -17,36 +16,8 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from src.memory_store import MemoryStore, HANDOFF_FIELDS, abs_time  # noqa: E402
-
-
-class FakeMemorax:
-    def __init__(self):
-        self.mems = []
-        self.calls = []
-        self.n = 0
-
-    def add_and_wait(self, user_id, content, *, agent_id, session_id, app_id,
-                     timestamp_ms=None, metadata=None, mode="default", content_type="work"):
-        self.n += 1
-        self.mems.append({
-            "id": f"m{self.n}", "user_id": user_id, "memory": content,
-            "agent_id": agent_id, "app_id": app_id, "session_id": session_id,
-            "metadata": copy.deepcopy(metadata or {}), "created_at": abs_time(),
-        })
-        self.calls.append(("add", user_id))
-        return f"task-{self.n}"
-
-    def search(self, user_id, query, *, top_k=5, mode="fast", output_mode="summary", filters=None):
-        # 文档：top_k 取值 1~50，越界服务端会 422
-        assert 1 <= top_k <= 50, f"top_k 越界: {top_k}"
-        self.calls.append(("search", user_id, top_k, filters))
-        out = [m for m in self.mems if m["user_id"] == user_id]
-        for cond in (filters or {}).get("and", []):
-            for field in ("app_id", "agent_id", "session_id"):
-                if field in cond:
-                    out = [m for m in out if m[field] == cond[field]["eq"]]
-        return copy.deepcopy(out)
+from src.memory_store import MemoryStore, HANDOFF_FIELDS, abs_time, iso_from_ms  # noqa: E402
+from src.fake_memorax import FakeMemorax  # noqa: E402
 
 
 def make_packet(**kw):
@@ -166,6 +137,250 @@ class MemoryLayerTest(unittest.TestCase):
         legacy = MemoryStore(client=self.fake, ledger_path=legacy_path)
         self.assertIn("budget", legacy.ledger["conflicts"])
         self.assertEqual(legacy.ledger["archived"], {})
+
+    # ---- 1 号补齐：自动冲突登记 / 账本视图 / 权限 / 按 session 检索 ----
+    def test_write_core_auto_detects_and_records_conflict(self):
+        self.assertIsNone(self.store.last_conflict)
+        # 已有 budget=3000；新写 budget=8000 应自动登记两边说法
+        self.store.write_core("预算其实是 8000 元，包含印刷费", agent_id="pm",
+                              session_id="s2", fact_key="budget", source="评审会",
+                              claim="8000")
+        entry = self.store.last_conflict
+        self.assertIsNotNone(entry)
+        self.assertEqual({c["claim"] for c in entry["claims"]}, {"3000", "8000"})
+        self.assertEqual({c["agent_id"] for c in entry["claims"]}, {"researcher", "pm"})
+        self.assertIsNone(entry["resolved"])
+        # 两边都保留，没合并；同一说法重复写入不再登记
+        self.store.write_core("预算 8000 元", agent_id="pm", session_id="s2",
+                              fact_key="budget", claim="8000", check_conflict=False)
+        self.assertEqual(len(self.store.get_conflict("budget")["claims"]), 2)
+
+    def test_write_core_same_claim_no_conflict(self):
+        self.store.write_core("预算 3000 元（确认）", agent_id="pm", session_id="s2",
+                              fact_key="budget", claim=" 3000 ")
+        self.assertIsNone(self.store.last_conflict)
+        self.assertIsNone(self.store.get_conflict("budget"))
+
+    def test_write_core_without_fact_key_or_check_flag(self):
+        self.store.write_core("随手记一条", agent_id="writer", session_id="s2")
+        self.assertIsNone(self.store.last_conflict)
+        self.store.write_core("历史档案", agent_id="writer", session_id="s2",
+                              fact_key="budget", claim="9999", check_conflict=False)
+        self.assertIsNone(self.store.last_conflict)
+        self.assertIsNone(self.store.get_conflict("budget"))
+
+    def test_recall_returns_three_readable_domains(self):
+        result = self.store.recall("pm", "预算 交接 草稿", top_k=5)
+        self.assertEqual(set(result), {"agent_id", "query", "core", "handoff", "private"})
+        self.assertEqual(result["agent_id"], "pm")
+        self.assertTrue(result["core"])
+        self.assertEqual({self.store._domain(h) for h in result["core"]}, {"core"})
+        self.assertEqual(len(result["handoff"]), 1)      # 发给 pm 的交接包
+        self.assertEqual(result["private"], [])          # pm 自己没写过私有记忆
+        # 接手方是 researcher 时读不到发给 pm 的交接包
+        other = self.store.recall("researcher", "预算", top_k=5)
+        self.assertEqual(other["handoff"], [])
+        self.assertTrue(other["private"])
+
+    def test_search_core_filters_by_session(self):
+        self.store.write_core("另一个会话里的预算 3000", agent_id="researcher",
+                              session_id="s9", fact_key="budget_s9", claim="3000")
+        hits = self.store.search_core("预算", top_k=10, session_id="s9")
+        self.assertTrue(hits)
+        self.assertTrue(all(h["session_id"] == "s9" for h in hits))
+        _, _, top_k, filters = self.fake.calls[-1]
+        self.assertIn({"session_id": {"eq": "s9"}}, filters["and"])
+        self.assertTrue(1 <= top_k <= 50)
+
+    def test_can_read_permissions(self):
+        core = self.store.search_core("预算", top_k=1)[0]
+        handoff_hit = self.store.read_handoff("pm")[0]
+        priv = self.store.search_private("researcher", "草稿")[0]
+        self.assertTrue(self.store.can_read("writer", core))
+        self.assertTrue(self.store.can_read("pm", handoff_hit))
+        self.assertFalse(self.store.can_read("writer", handoff_hit))
+        self.assertTrue(self.store.can_read("researcher", priv))
+        self.assertFalse(self.store.can_read("pm", priv))
+
+    def test_resolve_keeps_other_facts_visible(self):
+        self.store.write_core("预算 8000 元", agent_id="pm", session_id="s2",
+                              fact_key="budget", source="评审会", claim="8000")
+        entry = self.store.get_conflict("budget")
+        self.assertEqual(len(entry["claims"]), 2)
+        self.store.resolve_conflict(fact_key="budget", winner_index=1, resolver="pm",
+                                    reason="评审会拍板", session_id="s2")
+        hits = self.store.search_core("用户 预算", top_k=10)
+        keys = {self.store._metadata(h).get("fact_key") for h in hits}
+        self.assertIn("users", keys)        # 别的事实照常可见
+        budget_hits = [h for h in hits if self.store._metadata(h).get("fact_key") == "budget"]
+        self.assertTrue(budget_hits)
+        self.assertTrue(all(self.store._is_resolution_hit(h, "budget") for h in budget_hits))
+        self.assertIn("8000", budget_hits[0]["memory"])
+
+    def test_list_facts_and_snapshot_are_read_only_views(self):
+        self.store.write_core("预算 8000 元", agent_id="pm", session_id="s2",
+                              fact_key="budget", source="评审会", claim="8000")
+        facts = {f["fact_key"]: f for f in self.store.list_facts()}
+        self.assertEqual(facts["budget"]["status"], "conflict")
+        self.assertEqual(len(facts["budget"]["claims"]), 2)
+        self.assertEqual(facts["users"]["status"], "active")
+        snap = self.store.ledger_snapshot()
+        self.assertEqual(snap["summary"]["facts_count"], 2)
+        self.assertEqual(snap["summary"]["open_conflicts"], 1)
+        self.assertEqual(snap["summary"]["resolved_conflicts"], 0)
+        self.assertEqual(snap["summary"]["capacity"], 30)
+        self.assertEqual(snap["summary"]["remaining_capacity"], 28)
+        # 改快照不影响账本
+        snap["conflicts"]["budget"]["claims"].clear()
+        snap["summary"]["facts_count"] = 999
+        self.assertEqual(len(self.store.get_conflict("budget")["claims"]), 2)
+        self.assertEqual({f["fact_key"] for f in self.store.list_facts()}, {"budget", "users"})
+        self.assertEqual(self.store.ledger_snapshot()["summary"]["facts_count"], 2)
+        # 裁决后状态与统计跟着变
+        self.store.resolve_conflict(fact_key="budget", winner_index=1, resolver="pm",
+                                    reason="评审会拍板", session_id="s2")
+        facts = {f["fact_key"]: f for f in self.store.list_facts()}
+        self.assertEqual(facts["budget"]["status"], "resolved")
+        self.assertEqual(facts["budget"]["claim"], "8000")
+        self.assertEqual(facts["budget"]["resolver"], "pm")
+        snap = self.store.ledger_snapshot()
+        self.assertEqual(snap["summary"]["open_conflicts"], 0)
+        self.assertEqual(snap["summary"]["resolved_conflicts"], 1)
+        # 遗忘后 list_facts 剔除，archived 计数 +1
+        self.store.forget("users", reason="测试")
+        self.assertNotIn("users", {f["fact_key"] for f in self.store.list_facts()})
+        self.assertEqual(self.store.ledger_snapshot()["summary"]["archived_count"], 1)
+
+    def test_forget_then_rewrite_is_not_conflict_and_visible(self):
+        self.store.forget("budget", reason="重新确认")
+        # 遗忘后重新写入同 fact_key 的不同说法：按新建处理，不报冲突，并恢复可见
+        self.store.write_core("预算改为 5000 元", agent_id="pm", session_id="s3",
+                              fact_key="budget", source="复盘会", claim="5000")
+        self.assertIsNone(self.store.last_conflict)
+        self.assertFalse(self.store.is_archived("budget"))
+        # 重建前的旧说法（MemoraX 里那条 3000 还在）被 rebuilt_at 屏蔽；只看到重建后的新事实
+        hits = [h for h in self.store.search_core("预算", top_k=10)
+                if self.store._metadata(h).get("fact_key") == "budget"]
+        self.assertEqual([h["memory"] for h in hits], ["预算改为 5000 元"])
+        facts = {f["fact_key"]: f for f in self.store.list_facts()}
+        self.assertEqual(facts["budget"]["claim"], "5000")
+
+    def test_forget_after_resolved_then_rewrite_drops_old_resolution(self):
+        self.store.write_core("预算 8000 元", agent_id="pm", session_id="s2",
+                              fact_key="budget", source="评审会", claim="8000")
+        self.store.resolve_conflict(fact_key="budget", winner_index=1, resolver="pm",
+                                    reason="评审会拍板", session_id="s2")
+        self.store.forget("budget", reason="整个作废")
+        self.store.write_core("按新口径预算 6000 元", agent_id="pm", session_id="s3",
+                              fact_key="budget", source="复盘会", claim="6000")
+        self.assertIsNone(self.store.last_conflict)
+        hits = [h for h in self.store.search_core("预算", top_k=10)
+                if self.store._metadata(h).get("fact_key") == "budget"]
+        # 旧的裁决记录（2026 之前写的）也被屏蔽，只留重建后的
+        self.assertEqual([h["memory"] for h in hits], ["按新口径预算 6000 元"])
+        entry = self.store.get_conflict("budget")
+        self.assertIsNone(entry["resolved"])
+        self.assertEqual(entry["history"][-1]["reason"], "forgotten_then_rewritten")
+        # 重建后出现的新冲突可以正常登记和裁决
+        self.store.write_core("财务说只有 4000", agent_id="writer", session_id="s4",
+                              fact_key="budget", source="财务", claim="4000")
+        self.assertIsNotNone(self.store.last_conflict)
+        self.assertEqual({c["claim"] for c in self.store.last_conflict["claims"]}, {"6000", "4000"})
+
+    def test_ledger_snapshot_reloads_from_disk(self):
+        self.store.write_core("预算 8000 元", agent_id="pm", session_id="s2",
+                              fact_key="budget", source="评审会", claim="8000")
+        reloaded = MemoryStore(client=self.fake, ledger_path=self.ledger)
+        snap = reloaded.ledger_snapshot()
+        self.assertEqual(snap["summary"]["open_conflicts"], 1)
+        self.assertEqual(len(reloaded.get_conflict("budget")["claims"]), 2)
+        self.assertTrue(reloaded.list_facts())
+
+    # ---- 1 号补齐：时间戳 / 裁决后新说法 / 预置声明 / 独立 app_id ----
+    def test_write_core_passes_timestamp_and_uses_it_for_written_at(self):
+        ts = 1796112000000  # 2026-12-01 08:00 UTC
+        self.store.write_core("去年调研：学生最想要的是省钱", agent_id="researcher",
+                              session_id="s0", fact_key="old_note", claim="old_note",
+                              check_conflict=False, timestamp_ms=ts)
+        mem = self.fake.mems[-1]
+        self.assertEqual(mem["timestamp_ms"], ts)
+        self.assertEqual(mem["metadata"]["written_at"], iso_from_ms(ts))
+        self.assertEqual(mem["created_at"], iso_from_ms(ts))
+        # 不传还是当前时间，Fake 收到 None
+        self.store.write_core("现在的事实", agent_id="researcher", session_id="s1",
+                              fact_key="now_note", claim="now_note", check_conflict=False)
+        self.assertIsNone(self.fake.mems[-1]["timestamp_ms"])
+        # 私有域、交接包也能带过去时间
+        self.store.write_private("researcher", "旧草稿", session_id="s0", timestamp_ms=ts)
+        self.assertEqual(self.fake.mems[-1]["timestamp_ms"], ts)
+        self.store.write_handoff(from_agent="researcher", to_agent="pm", session_id="s0",
+                                 packet=make_packet(task="旧交接"), timestamp_ms=ts)
+        self.assertEqual(self.fake.mems[-1]["timestamp_ms"], ts)
+
+    def test_after_resolution_same_claim_stays_visible(self):
+        self.store.write_core("预算 8000 元", agent_id="pm", session_id="s2",
+                              fact_key="budget", source="评审会", claim="8000")
+        self.store.resolve_conflict(fact_key="budget", winner_index=1, resolver="pm",
+                                    reason="评审会拍板", session_id="s2")
+        # 裁决后 pm 又按胜者说法写了一遍同样的结论：不算冲突，照常可见
+        self.store.write_core("评审会确认预算 8000 元", agent_id="pm", session_id="s3",
+                              fact_key="budget", source="评审会", claim="8000")
+        self.assertIsNone(self.store.last_conflict)
+        hits = self.store.search_core("预算", top_k=10)
+        budget_hits = [h for h in hits if h["metadata"].get("fact_key") == "budget"]
+        self.assertTrue(any(h["memory"] == "评审会确认预算 8000 元" for h in budget_hits))
+
+    def test_after_resolution_new_disagreement_reopens_conflict(self):
+        self.store.write_core("预算 8000 元", agent_id="pm", session_id="s2",
+                              fact_key="budget", source="评审会", claim="8000")
+        self.store.resolve_conflict(fact_key="budget", winner_index=1, resolver="pm",
+                                    reason="评审会拍板", session_id="s2")
+        # 裁决后财务又说只有 5000：不能假装没看见，重新开一轮冲突，上一轮留档 history
+        self.store.write_core("财务口径预算只有 5000 元", agent_id="writer", session_id="s4",
+                              fact_key="budget", source="财务访谈", claim="5000")
+        entry = self.store.last_conflict
+        self.assertIsNotNone(entry)
+        self.assertIsNone(entry["resolved"])
+        self.assertEqual(len(entry.get("history", [])), 1)
+        self.assertEqual(entry["history"][0]["resolved"]["winner"], "8000")
+        claims = {c["claim"] for c in entry["claims"]}
+        self.assertEqual(claims, {"8000", "5000"})
+        # 新一轮裁决可以采纳 5000
+        entry = self.store.resolve_conflict(fact_key="budget", winner_index=1, resolver="pm",
+                                            reason="财务数据为准", session_id="s4")
+        self.assertEqual(entry["resolved"]["winner"], "5000")
+        self.assertEqual(len(entry["history"]), 1)
+
+    def test_seeded_declaration(self):
+        self.store.mark_seeded("history", "budget")
+        self.store.mark_seeded("history", "budget")  # 去重
+        self.store.mark_seeded("history", "users")
+        self.assertTrue(self.store.is_seeded("budget"))
+        self.assertTrue(self.store.is_seeded("budget", "history"))
+        self.assertFalse(self.store.is_seeded("budget", "other"))
+        self.assertFalse(self.store.is_seeded("nope"))
+        snap = self.store.ledger_snapshot()
+        self.assertEqual(snap["seeded"], {"history": ["budget", "users"]})
+        self.assertEqual(snap["summary"]["seeded_count"], 2)
+        reloaded = MemoryStore(client=self.fake, ledger_path=self.ledger)
+        self.assertTrue(reloaded.is_seeded("users"))
+
+    def test_custom_app_id_isolates_smoke_data(self):
+        smoke = MemoryStore(client=self.fake, ledger_path=self.ledger + ".smoke",
+                            app_id="t7-agent-memory-smoke")
+        smoke.write_core("冒烟事实", agent_id="researcher", session_id="smoke",
+                         fact_key="smoke_fact", claim="冒烟", check_conflict=False)
+        self.assertEqual(self.fake.mems[-1]["app_id"], "t7-agent-memory-smoke")
+        # 冒烟库的检索也带自己的 app_id 过滤，不混演示数据
+        smoke.search_core("冒烟")
+        _, _, top_k, filters = self.fake.calls[-1]
+        self.assertIn({"app_id": {"eq": "t7-agent-memory-smoke"}}, filters["and"])
+        self.assertTrue(1 <= top_k <= 50)
+        # 演示库的检索也带自己的 app_id 过滤：冒烟数据不会混进演示库的结果
+        hits = self.store.search_core("冒烟事实", top_k=10)
+        self.assertTrue(all(h["app_id"] == "t7-agent-memory" for h in hits))
+        _, _, _, filters = self.fake.calls[-1]
+        self.assertIn({"app_id": {"eq": "t7-agent-memory"}}, filters["and"])
 
 
 if __name__ == "__main__":

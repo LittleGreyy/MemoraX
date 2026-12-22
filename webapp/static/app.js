@@ -34,6 +34,38 @@
     auto: false,
   };
 
+  /* ---------- 图标（内联 SVG 线性图标，统一 1.8 描边，不依赖 emoji 字体） ---------- */
+  const ICONS = {
+    check: '<path d="M4 12.5l5 5L20 6.5"/>',
+    x: '<path d="M6 6l12 12M18 6L6 18"/>',
+    alert: '<path d="M12 3.5L21.5 20h-19L12 3.5z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.2" r=".6" fill="currentColor"/>',
+    lock: '<rect x="5" y="11" width="14" height="9.5" rx="2.2"/><path d="M8 11V8a4 4 0 018 0v3"/>',
+    eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+    pen: '<path d="M4 20l1.2-4.2L16.4 4.6a2 2 0 012.8 0l.2.2a2 2 0 010 2.8L8.2 18.8 4 20z"/><path d="M14.5 6.5l3 3"/>',
+    play: '<path d="M7 4.5v15l12-7.5-12-7.5z" fill="currentColor" stroke="none"/>',
+    rotate: '<path d="M4 12a8 8 0 0113.6-5.7L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M20 12a8 8 0 01-13.6 5.7L4 15.5"/><path d="M4 20v-4.5h4.5"/>',
+    scale: '<path d="M12 4v16"/><path d="M7 20h10"/><path d="M5 8h14"/><path d="M5 8l-2.5 6a3 3 0 005 0L5 8z"/><path d="M19 8l-2.5 6a3 3 0 005 0L19 8z"/>',
+    quote: '<path d="M5 6h5v6H6.5a3 3 0 01-1.5 2.6V17A5 5 0 0010 12"/><path d="M14 6h5v6h-3.5a3 3 0 01-1.5 2.6V17A5 5 0 0019 12"/>',
+    network: '<circle cx="12" cy="5" r="2.4"/><circle cx="5" cy="18.5" r="2.4"/><circle cx="19" cy="18.5" r="2.4"/><path d="M10.6 7L6.4 16.4M13.4 7l4.2 9.4M7.4 18.5h9.2"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    chevronDown: '<path d="M6 9l6 6 6-6"/>',
+    chevronUp: '<path d="M6 15l6-6 6 6"/>',
+    arrowRight: '<path d="M4 12h15M13 6l6 6-6 6"/>',
+    arrowLeft: '<path d="M20 12H5M11 6l-6 6 6 6"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r=".7" fill="currentColor"/>',
+    external: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/>',
+    inbox: '<path d="M3.5 13.5L6 5h12l2.5 8.5V19a1 1 0 01-1 1h-15a1 1 0 01-1-1v-5.5z"/><path d="M3.5 13.5H8l1.2 2.5h5.6L16 13.5h4.5"/>',
+    file: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/>',
+    sparkle: '<path d="M12 3l1.8 5.4L19 10l-5.2 1.6L12 17l-1.8-5.4L5 10l5.2-1.6L12 3z"/>',
+    circleCheck: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.8 2.8L16 9.5"/>',
+    circleX: '<circle cx="12" cy="12" r="9"/><path d="M8.8 8.8l6.4 6.4M15.2 8.8l-6.4 6.4"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/>',
+  };
+  function icon(name, size, cls) {
+    const px = size || 16;
+    return '<svg class="ico' + (cls ? " " + cls : "") + '" width="' + px + '" height="' + px + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || "") + "</svg>";
+  }
+
   /* ---------- 小工具 ---------- */
   function esc(v) {
     return String(v == null ? "" : v)
@@ -183,7 +215,7 @@
       if (s.key === "conflict" && conf && !conf.resolved && d.step === 2) cls.push("is-attn");
       parts.push(
         '<button type="button" class="' + cls.join(" ") + '" data-step="' + s.id + '" title="' + esc(s.sub) + '">' +
-          '<span class="step-num">' + (s.id < d.step ? "✓" : s.id) + "</span>" +
+          '<span class="step-num">' + (s.id < d.step ? icon("check", 14) : s.id) + "</span>" +
           '<span class="step-text"><span class="step-title">' + esc(s.title) + "</span>" +
           '<span class="step-sub">' + esc(s.sub) + "</span></span>" +
         "</button>"
@@ -235,13 +267,13 @@
     } else {
       title.textContent = "裁决之后：检索、结论、引用都换了口径";
       desc.innerHTML = "检索「预算」只剩<b>裁决记录</b>（旧说法被账本屏蔽）；引用它的旧结论标记失效并指向新版本；立项书写下 v2 定稿，并把被取代的草稿软删除（账本记 archived，不是调删除接口）。";
-      act = '<button class="btn btn-secondary btn-lg" data-act="reset" type="button">↺ 重置演示，再演一遍</button>';
+      act = '<button class="btn btn-secondary btn-lg" data-act="reset" type="button">' + icon("rotate", 16) + "重置演示，再演一遍</button>";
       hint = "离线模式下重置会删临时账本、按预置历史重灌";
     }
     // 自动演示按钮：第 0 步写「自动演示剩余步骤」，第 1~3 步给一个小的「自动走完」次按钮
     if (!state.auto) {
-      if (s === 0) act += '<button class="btn btn-secondary btn-lg" data-act="auto" type="button">▶ 自动演示剩余步骤</button>';
-      else if (s >= 1 && s <= 3) act += '<button class="btn btn-ghost" data-act="auto" type="button" title="从当前步骤一路跑到结果变化">▶ 自动走完</button>';
+      if (s === 0) act += '<button class="btn btn-secondary btn-lg" data-act="auto" type="button">' + icon("play", 13) + "自动演示剩余步骤</button>";
+      else if (s >= 1 && s <= 3) act += '<button class="btn btn-ghost" data-act="auto" type="button" title="从当前步骤一路跑到结果变化">' + icon("play", 12) + "自动走完</button>";
     }
     desc.querySelectorAll ? null : null;
     // 上面 desc 里手动 esc 了 winner；其余字段来自固定文案
@@ -379,7 +411,7 @@
         if (isNew) cls.push("is-new");
         return (
           '<button type="button" class="' + cls.join(" ") + '" data-fact="' + esc(f.fact_key) + '" data-agent="' + esc(aid) + '" title="' + esc(f.fact_key + " · " + (f.source || "")) + '">' +
-            '<span class="fk-icon">' + (f.status === "conflict" ? "!" : f.status === "resolved" ? "✓" : esc((meta.glyph || "·"))) + "</span>" +
+            '<span class="fk-icon">' + (f.status === "conflict" ? icon("alert", 12) : f.status === "resolved" ? icon("check", 12) : esc((meta.glyph || "·"))) + "</span>" +
             '<span class="fk-text"><span class="fk-claim">' + esc(f.claim) + "</span>" +
             '<span class="fk-key">' + esc(f.fact_key) + (f.preset ? " · 预置" : " · 现场") + "</span></span>" +
             (st.flag ? '<span class="fk-flag ' + st.flagCls + '">' + (f.status === "resolved" ? "已裁决" : st.flag) + "</span>" : "") +
@@ -399,10 +431,10 @@
             '<span class="stat-chip">核心 ' + (items.length) + "（预置 " + presetN + " · 现场 " + liveN + "）</span>" +
             '<span class="stat-chip">发交接 ' + (act.handoffs_sent || 0) + " · 收 " + (act.handoffs_received || 0) + "</span>" +
           "</div>" +
-          '<div class="agent-rw" title="写：共享核心（必须带出处和理由）+ 自己的私有草稿；读：共享核心全部 + 发给自己的交接包"><span class="rw-chip rw-write">✎ 写 核心+私有</span><span class="rw-chip">👁 读 核心' + ((act.handoffs_received || 0) ? "+交接" : "") + "</span></div>" +
+          '<div class="agent-rw" title="写：共享核心（必须带出处和理由）+ 自己的私有草稿；读：共享核心全部 + 发给自己的交接包"><span class="rw-chip rw-write">' + icon("pen", 11) + '写 核心+私有</span><span class="rw-chip">' + icon("eye", 11) + "读 核心" + ((act.handoffs_received || 0) ? "+交接" : "") + "</span></div>" +
           '<div class="agent-facts">' + (chips || emptyChips) + "</div>" +
           '<div class="agent-private' + (isOtherVp ? " is-muted" : "") + '" data-private="' + aid + '" role="button" tabindex="0" title="私有专项记忆，仅本人可读">' +
-            '<span class="lock">' + (isOtherVp ? "🔒 " : "🔒 ") + "私有草稿 " + priv.count + " 条</span>" +
+            '<span class="lock">' + icon("lock", 12) + "私有草稿 " + priv.count + " 条</span>" +
             '<span class="muted">' + (vp === "all" ? "仅本人可读 →" : (vp === aid ? "你是本人，可以读 →" : esc(AGENT_SHORT[aid]) + " 专属 · 你读不到")) + "</span>" +
           "</div>" +
         "</div>"
@@ -526,7 +558,7 @@
       paths.push('<circle cx="' + bx.toFixed(1) + '" cy="' + by.toFixed(1) + '" r="4.5" fill="' + color + '"/>');
       // 标签贴在弧底正中
       const lx = (ax + bx) / 2, ly = dip + 12;
-      const label = (unreadable ? "🔒 读不到 · " : (h.preset ? "预置交接" : "现场交接") + " → ") + (AGENT_SHORT[h.to_agent] || h.to_agent);
+      const label = (unreadable ? "读不到 · " : (h.preset ? "预置交接" : "现场交接") + " → ") + (AGENT_SHORT[h.to_agent] || h.to_agent);
       const tw = label.length * 10.6 + 24;
       const fill = unreadable ? "#f1ede4" : readable ? "#e3f1ea" : (h.preset ? "#fbf4e6" : "#e6f2ec");
       paths.push('<g class="net-tag" data-handoff="' + esc(h.id) + '" style="cursor:pointer" opacity="' + (unreadable ? .55 : 1) + '">' +
@@ -574,7 +606,7 @@
     if (st === "loser") cls.push("is-loser");
     return (
       '<div class="' + cls.join(" ") + '">' +
-        (st === "winner" ? '<span class="claim-badge win">✔ 采信</span>' : st === "loser" ? '<span class="claim-badge lose">被取代</span>' : '<span class="claim-badge solo">说法 ' + (opts.idx + 1) + "</span>") +
+        (st === "winner" ? '<span class="claim-badge win">' + icon("check", 12) + "采信</span>" : st === "loser" ? '<span class="claim-badge lose">被取代</span>' : '<span class="claim-badge solo">说法 ' + (opts.idx + 1) + "</span>") +
         '<div class="claim-top">' +
           '<div class="claim-who">' +
             '<div class="claim-avatar agent-' + (claim.agent_id || "pm") + '">' + esc(meta.glyph || "?") + "</div>" +
@@ -589,8 +621,8 @@
           ? '<div class="claim-evidence"><div class="claim-evidence-title">证据 / 旁证' +
             (st === "winner" ? " · 有出处、可复核" : st === "loser" ? " · 未形成书面纪要" : "") + "</div>" +
             opts.evidence.map((e) => {
-              const warn = e.indexOf("⚠") === 0;
-              return '<div class="ev-item' + (warn ? " is-warn" : " is-ok") + '">' + esc(warn ? e.slice(1).trim() : e) + "</div>";
+              const ev = typeof e === "string" ? { text: e, warn: false } : e;
+              return '<div class="ev-item' + (ev.warn ? " is-warn" : " is-ok") + '">' + icon(ev.warn ? "alert" : "check", 12) + "<span>" + esc(ev.text) + "</span></div>";
             }).join("") + "</div>"
           : "") +
         '<div class="claim-foot">' +
@@ -616,7 +648,7 @@
         : "";
       return (
         '<div class="empty-state">' +
-          '<div class="es-ico">⚖</div>' +
+          '<div class="es-ico">' + icon("scale", 26) + "</div>" +
           "<h3>还没有待裁决的冲突</h3>" +
           "<p>冲突由 1 号协议层在写入时<b>自动检出</b>：同一 <span class=\"mono\">fact_key</span> 出现不同说法，两边说法和出处都会登记进账本。现在预置历史里预算只有一个口径（3000 元）。</p>" +
           "<p>" + (d.step >= 1 ? "写作 Agent 已接手交接包。下一步由评审会报出新口径（8000 元），这里会把两边说法并排摆出来让你裁。" : "推进入口：先完成交接，再由评审会报出新口径，这里会把两边并排摆出来让你裁。") + "</p>" +
@@ -640,17 +672,18 @@
     };
     const evidenceOf = (c) => {
       const list = (caseCfg.evidence && caseCfg.evidence[String(c.claim)]) || [];
-      return list.map((e) => (String(c.claim) === "8000" && e.indexOf("书面") >= 0 ? "⚠ " + e : "✓ " + e));
+      // 8000 这条里「尚未写入书面纪要」的旁证标成待核实（warn），其余算有出处
+      return list.map((e) => ({ text: e, warn: String(c.claim) === "8000" && e.indexOf("书面") >= 0 }));
     };
 
     const banner = resolved
       ? '<div class="conflict-banner is-resolved">' +
-          "<div><h2>✔ 已裁决：采纳「" + esc(conf.resolved.winner) + "」</h2>" +
+          '<div><h2>' + icon("circleCheck", 20) + "已裁决：采纳「" + esc(conf.resolved.winner) + "」</h2>" +
           "<p>裁决人 <b>" + esc(RESOLVER_LABEL[conf.resolved.resolver] || conf.resolved.resolver) + "</b> · " + esc(fmtTime(conf.resolved.at)) + " · 理由：" + esc(conf.resolved.reason) + "</p></div>" +
           '<span class="pill pill-resolved">新记录标记 supersedes=' + esc(fk) + "</span>" +
         "</div>"
       : '<div class="conflict-banner">' +
-          "<div><h2>⚖ 待裁决：fact_key = <span class=\"cm\">" + esc(fk) + "</span> 有两种说法</h2>" +
+          '<div><h2>' + icon("scale", 20) + '待裁决：fact_key = <span class="cm">' + esc(fk) + "</span> 有两种说法</h2>" +
           "<p>两边都保留在账本里，没有合并、没有删除。裁决前，检索同一件事会把<b>两种说法都搜出来</b>——这正是要现场处理的矛盾。</p></div>" +
           '<span class="pill pill-conflict">待裁决 · 2 条说法</span>' +
         "</div>";
@@ -701,7 +734,7 @@
     } else if (res) {
       judgeHtml =
         '<div class="verdict">' +
-          '<div class="verdict-head">✔ 裁决记录已写回共享核心记忆</div>' +
+          '<div class="verdict-head">' + icon("circleCheck", 18) + "裁决记录已写回共享核心记忆</div>" +
           '<div class="verdict-body">采纳：<b>' + esc(res.winner_claim) + " 元</b>（原说法由 " + esc(agentMeta(res.winner_agent_id).name) + " 提出，出处 " + esc(res.winner_source || "—") + "）。理由：" + esc(res.reason) + "。</div>" +
           '<div class="verdict-meta">' +
             "<span>裁决人 <b>" + esc(RESOLVER_LABEL[res.resolver] || res.resolver) + "</b></span>" +
@@ -827,8 +860,10 @@
   function viewProvenance() {
     const d = state.data;
     const concls = d.conclusions || [];
-    const live = concls.filter((c) => !c.preset).slice().sort((a, b) => (b.step - a.step) || String(b.id).localeCompare(String(a.id)));
-    const preset = concls.filter((c) => c.preset);
+    const sev2 = { invalid: 0, stale: 1, valid: 2 };
+    const live = concls.filter((c) => !c.preset).slice().sort((a, b) => (b.step - a.step) || (sev2[a.status] - sev2[b.status]));
+    const sev = { invalid: 0, stale: 1, valid: 2 };
+    const preset = concls.filter((c) => c.preset).slice().sort((a, b) => (sev[a.status] - sev[b.status]) || 0);
     const count = { valid: 0, stale: 0, invalid: 0 };
     concls.forEach((c) => { count[c.status] = (count[c.status] || 0) + 1; });
     const factsByKey = {};
@@ -889,9 +924,9 @@
       const meta = agentMeta(c.agent_id);
       const focused = state.focusConclusion === c.id;
       const cls = ["concl", "is-" + c.status, focused ? "is-focused" : ""].join(" ");
-      const statusPill = c.status === "valid" ? '<span class="pill pill-valid">✔ 与当前记忆一致</span>'
-        : c.status === "stale" ? '<span class="pill pill-stale">⚠ 需复核：依据的事实正在冲突中</span>'
-        : '<span class="pill pill-invalid">✘ 失效：依据已被取代</span>';
+      const statusPill = c.status === "valid" ? '<span class="pill pill-valid">' + icon("check", 12) + '与当前记忆一致</span>'
+        : c.status === "stale" ? '<span class="pill pill-stale">' + icon("alert", 12) + '需复核：依据的事实正在冲突中</span>'
+        : '<span class="pill pill-invalid">' + icon("x", 12) + '失效：依据已被取代</span>';
       const badges = [];
       if (c.superseded_by) badges.push('<span class="pill pill-invalid">已被 v2 结论取代</span>');
       if (c.preset) badges.push('<span class="pill pill-preset">预置剧本</span>');
@@ -902,7 +937,7 @@
       }).join("");
       const notes = (c.notes || []).map((n) => {
         const k = c.status === "invalid" ? "bad" : c.status === "stale" ? "warn" : "ok";
-        return '<div class="concl-note ' + k + '">' + (k === "ok" ? "✓" : k === "warn" ? "⚠" : "✘") + " " + esc(n) + "</div>";
+        return '<div class="concl-note ' + k + '">' + icon(k === "ok" ? "check" : k === "warn" ? "alert" : "x", 13) + "<span>" + esc(n) + "</span></div>";
       }).join("");
       const refs = (c.cites || []).map((fk) => {
         const rb = backrefsOf(fk).filter((x) => x.id !== c.id);
@@ -940,7 +975,7 @@
       ? '<div class="section-head" style="margin-top:2px"><h2>现场产生的结论</h2><span class="sub">' + live.length + " 条 · 2 号编排的输出，每条都带 cites</span></div>" +
         '<div class="prov-list">' + live.map(card).join("") + "</div>"
       : '<div class="empty-state" style="padding:26px 22px">' +
-          '<div class="es-ico" style="background:var(--moss-soft);color:var(--moss);border-color:#b9d6c7">❝</div>' +
+          '<div class="es-ico" style="background:var(--moss-soft);color:var(--moss);border-color:#b9d6c7">' + icon("quote", 24) + "</div>" +
           "<h3>还没有现场结论</h3>" +
           "<p>写作 Agent 接手交接包之后，会写下 2 条现场结论，每条都标出处；裁决之后还会写出 v2 定稿。先回到第 0 步开始演示。</p>" +
           (d.step === 0 ? '<button type="button" class="btn btn-primary" data-act="handoff">开始：交接给写作 Agent →</button>' : "") +
@@ -978,7 +1013,7 @@
     const rows = d.steps.map((s) => {
       const done = s.id < d.step || (s.id === 3 && conf && conf.resolved && d.step >= 3);
       const cur = s.id === d.step;
-      return '<div class="stage-row"><span class="step-num" style="width:22px;height:22px;font-size:11px;' + (done ? "background:var(--moss-soft);border-color:#a9cbb9;color:var(--moss)" : cur ? "background:var(--forest-2);border-color:var(--forest);color:#fff" : "") + '">' + (done ? "✓" : s.id) + "</span>" +
+      return '<div class="stage-row ' + (done ? "is-done" : cur ? "is-cur" : "") + '"><span class="step-num" style="width:24px;height:24px;font-size:11px">' + (done ? icon("check", 12) : s.id) + "</span>" +
         '<span style="font-weight:' + (cur ? "700" : "500") + ';color:' + (done ? "var(--moss)" : cur ? "var(--ink)" : "var(--ink-3)") + '">' + esc(s.title) + "</span>" +
         '<span class="sr-k">' + (done ? "完成" : cur ? "进行中" : "待开始") + "</span></div>";
     }).join("");
@@ -1003,7 +1038,8 @@
         '<div class="stage-row agent-' + aid + '"><span class="agent-dot" style="background:var(--' + aid + ')"></span>' +
           '<span style="min-width:52px;font-weight:600;font-size:12.5px">' + esc(AGENT_SHORT[aid]) + "</span>" +
           '<span class="sr-bar"><i style="width:' + Math.max(6, Math.round(total / 8 * 100)) + '%;opacity:.35"></i><i style="width:' + livePct + '%;position:relative;margin-top:-4px;background:var(--' + aid + ')"></i></span>' +
-          '<span class="sr-v">' + (a.written_preset || 0) + " + " + (a.written_live || 0) + "</span></div>"
+          '<span class="sr-v" title="预置 ' + (a.written_preset || 0) + ' 条 · 现场 ' + (a.written_live || 0) + ' 条">' + (a.written_preset || 0) + "</span>" +
+          '<span class="sr-k" style="min-width:52px;text-align:right">现场 ' + (a.written_live || 0) + "</span></div>"
       );
     }).join("");
 
@@ -1019,7 +1055,7 @@
     }).join("");
 
     $("#inspector").innerHTML =
-      '<div class="insp-card"><div class="insp-head"><h3>演示路径</h3><span class="sub">交接 → 冲突 → 裁决 → 结果</span></div><div class="insp-body"><div class="stage-list">' + rows + "</div></div></div>" +
+      '<div class="insp-card"><div class="insp-head"><h3>演示路径</h3><span class="sub">交接 → 冲突 → 裁决 → 结果</span></div><div class="insp-body"><div class="stage-list timeline-wrap">' + rows + "</div></div></div>" +
       '<div class="insp-card"><div class="insp-head"><h3>记忆账本</h3><span class="sub">1 号账本的只读视图</span></div><div class="insp-body"><div class="stat-grid">' + stats + "</div></div></div>" +
       '<div class="insp-card"><div class="insp-head"><h3>三个 Agent 各写了多少</h3><span class="sub">预置 + 现场</span></div><div class="insp-body"><div class="stage-list">' + stageRows + "</div>" +
         '<div class="muted" style="font-size:11.5px">条形深浅 = 现场写入占比；私有草稿在各自那一栏点开看。</div></div></div>' +
@@ -1080,7 +1116,7 @@
   }
 
   function factDrawer(fk, f, conf, arch, agentHint) {
-    if (!f && !conf) return '<div class="drawer-head"><div><div class="dh-k">记忆</div><h2>' + esc(fk) + '</h2></div><button class="btn btn-ghost btn-sm" data-close-drawer="1">✕</button></div><div class="drawer-body"><p class="muted">这条记忆当前不可见（已遗忘或未写入）。</p></div>';
+    if (!f && !conf) return '<div class="drawer-head"><div><div class="dh-k">记忆</div><h2>' + esc(fk) + '</h2></div><button type="button" class="btn btn-ghost btn-sm" data-close-drawer="1" aria-label="关闭">' + icon("x", 16) + '</button></div><div class="drawer-body"><p class="muted">这条记忆当前不可见（已遗忘或未写入）。</p></div>';
     const owner = f ? f.agent_id : (conf && conf.claims && conf.claims[0] && conf.claims[0].agent_id);
     const status = conf && conf.resolved ? "已裁决" : (conf && conf.claims && conf.claims.length >= 2) ? "冲突中" : arch ? "已遗忘" : (f ? "生效中" : "不可见");
     const statusCls = status === "已裁决" ? "pill-resolved" : status === "冲突中" ? "pill-conflict" : status === "已遗忘" ? "pill-archived" : "pill-valid";
@@ -1105,7 +1141,7 @@
         '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><span class="pill ' + statusCls + '">' + status + "</span>" +
         '<span class="pill ' + (f && !f.preset ? "pill-live" : "pill-preset") + '">' + (f && !f.preset ? "现场写入" : "预置历史") + "</span>" +
         '<span class="pill pill-core">所有 Agent 可读</span></div></div>' +
-        '<button type="button" class="btn btn-ghost btn-sm" data-close-drawer="1" aria-label="关闭">✕</button></div>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-close-drawer="1" aria-label="关闭">' + icon("x", 16) + '</button></div>' +
       '<div class="drawer-body">' +
         (f
           ? '<div class="d-section"><div class="d-label">当前可见的说法</div><div class="d-quote">' + esc(f.claim) + "</div></div>"
@@ -1151,21 +1187,31 @@
     const rawLen = String(h.text || "").length;
     const compactRow = h.packet
       ? '<div class="d-stats">' +
-          '<div class="d-stat"><b>' + factsN + '</b><span>已确认事实（协议 3–5 条）' + (factsN >= 3 && factsN <= 5 ? " ✓" : "") + "</span></div>" +
+          '<div class="d-stat"><b>' + factsN + '</b><span>已确认事实（协议 3–5 条）' + (factsN >= 3 && factsN <= 5 ? " " + icon("check", 11) : "") + "</span></div>" +
           '<div class="d-stat"><b>' + citesN + "</b><span>引用记忆</span></div>" +
           '<div class="d-stat"><b>' + pktText.length + '</b><span>摘要字数</span></div>' +
           '<div class="d-stat"><b>' + rawLen + '</b><span>入库正文（含字段名）</span></div>' +
         "</div>"
       : "";
     const list = (v) => Array.isArray(v) ? '<ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px">' + v.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ol>" : esc(v || "无");
-    const cites = (h.cites || []).map((fk) => '<button type="button" class="backref-chip mono" data-open-fact="' + esc(fk) + '">' + esc(fk) + "</button>").join(" ") || '<span class="muted">—</span>';
+    const factsMap = {};
+    (d.facts || []).forEach((f) => { factsMap[f.fact_key] = f; });
+    const cites = (h.cites || []).map((fk) => {
+      const f = factsMap[fk];
+      const claim = f ? f.claim : "未写入";
+      return '<button type="button" class="cite-chip" data-open-fact="' + esc(fk) + '">' +
+        '<span class="cc-k">' + esc(fk) + "</span>" +
+        '<span class="cc-v">' + esc(claim) + "</span>" +
+        (f && f.status === "resolved" ? '<span class="cc-flag">已裁决</span>' : "") +
+      "</button>";
+    }).join("") || '<span class="muted">—</span>';
     return (
       '<div class="drawer-head"><div><div class="dh-k">交接包 · ' + (h.preset ? "预置历史" : "现场产生") + "</div><h2>" + esc(agentMeta(h.from_agent).name) + " → " + esc(agentMeta(h.to_agent).name) + "</h2>" +
         '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><span class="pill pill-handoff">仅接手方可读</span><span class="pill ' + (h.preset ? "pill-preset" : "pill-live") + '">' + (h.preset ? "预置" : "现场") + "</span>" +
         (h.at ? '<span class="muted" style="font-size:12px;padding-top:2px">' + esc(fmtTime(h.at)) + "</span>" : "") + "</div></div>" +
-        '<button type="button" class="btn btn-ghost btn-sm" data-close-drawer="1">✕</button></div>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-close-drawer="1" aria-label="关闭">' + icon("x", 16) + '</button></div>' +
       '<div class="drawer-body">' +
-        (h.memory_id ? '<div class="d-section"><div class="d-label">MemoraX 记忆 id</div><div class="mono">' + esc(h.memory_id) + "</div></div>" : "") +
+        (h.memory_id ? '<div class="d-id-row"><span class="d-label">MemoraX 记忆 id</span><span class="mono d-id">' + esc(h.memory_id) + "</span></div>" : "") +
         compactRow +
         (h.packet
           ? '<div class="d-section"><div class="d-label">任务</div><div class="d-quote">' + esc(p.task) + "</div></div>" +
@@ -1190,9 +1236,9 @@
       '<div class="muted" style="font-size:12px">' + esc(fmtTime(it.written_at)) + " · " + (it.preset ? "预置" : "现场") + (it.id ? " · id " + esc(it.id) : "") + "</div></div>"
     ).join("") || '<div class="muted">还没有私有草稿</div>';
     return (
-      '<div class="drawer-head"><div><div class="dh-k">私有专项记忆</div><h2>🔒 ' + esc(meta.name) + " 的草稿</h2>" +
+      '<div class="drawer-head"><div><div class="dh-k">私有专项记忆</div><h2>' + icon("lock", 18) + " " + esc(meta.name) + " 的草稿</h2>" +
         '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><span class="pill pill-private">user_id = t7-private-' + esc(aid) + '</span><span class="pill pill-archived">仅本人可读</span></div></div>' +
-        '<button type="button" class="btn btn-ghost btn-sm" data-close-drawer="1">✕</button></div>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-close-drawer="1" aria-label="关闭">' + icon("x", 16) + '</button></div>' +
       '<div class="drawer-body">' + items +
         '<div class="d-section"><div class="d-label">谁能读</div><div class="d-perm">' + permRows("private", aid) + "</div></div>" +
         '<div class="muted" style="font-size:12.5px">私有草稿不能直接进共享核心记忆：要变成正式结论，必须带出处和理由重新写进共享域。</div>' +
@@ -1206,7 +1252,7 @@
     if (!c) return "";
     return (
       '<div class="drawer-head"><div><div class="dh-k">2 号输出契约 · 结论</div><h2>' + esc(c.id) + "</h2></div>" +
-        '<button type="button" class="btn btn-ghost btn-sm" data-close-drawer="1">✕</button></div>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-close-drawer="1" aria-label="关闭">' + icon("x", 16) + '</button></div>' +
       '<div class="drawer-body">' +
         '<div class="d-section"><div class="d-label">结论</div><div class="d-quote">' + esc(c.text) + "</div></div>" +
         '<div class="d-section"><div class="d-label">引用 / 假设</div><dl class="d-kv"><dt>cites</dt><dd class="mono">' + esc((c.cites || []).join(", ")) + '</dd><dt>assumes</dt><dd class="mono">' + esc(JSON.stringify(c.assumes || {})) + '</dd><dt>状态</dt><dd>' + esc(c.status) + "</dd></dl></div>" +

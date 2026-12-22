@@ -351,6 +351,65 @@ class MemoryLayerTest(unittest.TestCase):
         self.assertEqual(entry["resolved"]["winner"], "5000")
         self.assertEqual(len(entry["history"]), 1)
 
+    def test_reopened_conflict_hides_retired_claims_and_old_resolution(self):
+        """重开一轮后，上一轮被淘汰的说法和旧裁决记录不能再出现在检索里。"""
+        self.store.write_core("预算 8000 元", agent_id="pm", session_id="s2",
+                              fact_key="budget", source="评审会", claim="8000")
+        self.store.resolve_conflict(fact_key="budget", winner_index=1, resolver="pm",
+                                    reason="评审会拍板", session_id="s2")
+        self.store.write_core("财务口径预算只有 5000 元", agent_id="writer", session_id="s4",
+                              fact_key="budget", source="财务访谈", claim="5000")
+        texts = [h["memory"] for h in self.store.search_core("预算", top_k=10)
+                 if self.store._metadata(h).get("fact_key") == "budget"]
+        # 本轮两边（8000 / 5000）都在；上一轮的 3000 和旧裁决记录都不在
+        self.assertEqual(set(texts), {"预算 8000 元", "财务口径预算只有 5000 元"})
+        # 再写第三条不同说法：不能把上一轮退休的 3000 又拉回本轮 claims
+        self.store.write_core("财务改口预算 4500 元", agent_id="writer", session_id="s5",
+                              fact_key="budget", source="财务访谈", claim="4500")
+        claims = {c["claim"] for c in self.store.get_conflict("budget")["claims"]}
+        self.assertNotIn("3000", claims)
+        texts = [h["memory"] for h in self.store.search_core("预算", top_k=10)
+                 if self.store._metadata(h).get("fact_key") == "budget"]
+        self.assertFalse(any("3000" in t for t in texts), texts)
+
+    def test_record_conflict_after_resolution_reopens(self):
+        """手动 record_conflict 登记了与裁决相反的说法，也要重开一轮而不是被吞掉。"""
+        self.store.write_core("预算 8000 元", agent_id="pm", session_id="s2",
+                              fact_key="budget", source="评审会", claim="8000")
+        self.store.resolve_conflict(fact_key="budget", winner_index=1, resolver="pm",
+                                    reason="评审会拍板", session_id="s2")
+        entry = self.store.record_conflict(fact_key="budget", claim="3000",
+                                           source="财务部", agent_id="writer")
+        self.assertIsNone(entry["resolved"])
+        self.assertEqual({c["claim"] for c in entry["claims"]}, {"8000", "3000"})
+        self.assertEqual(len(entry["history"]), 1)
+        # 与胜者一致的说法只去重，不会重开
+        entry2 = self.store.record_conflict(fact_key="budget", claim="3000",
+                                            source="财务部", agent_id="writer")
+        self.assertEqual(len(entry2["claims"]), 2)
+
+    def test_preset_mark_survives_live_conflict_and_resolution(self):
+        """预置历史里的 fact_key 被现场改写后，list_facts 仍要标 preset=True（答辩要如实区分）。"""
+        self.store.write_core("调研结论：预算 3000 元", agent_id="researcher", session_id="s0",
+                              fact_key="seed_fact", source="预置剧本", claim="3000",
+                              check_conflict=False, origin="preset:demo-history-v1")
+        self.store.mark_seeded("demo", "seed_fact")
+        self.assertTrue([f for f in self.store.list_facts()
+                         if f["fact_key"] == "seed_fact"][0]["preset"])
+        # 现场（pm）写了一条不同说法 → 冲突
+        self.store.write_core("评审后预算 8000 元", agent_id="pm", session_id="s1",
+                              fact_key="seed_fact", source="现场评审会", claim="8000")
+        self.assertTrue([f for f in self.store.list_facts()
+                         if f["fact_key"] == "seed_fact"][0]["preset"])
+        # 裁决后仍然标 preset
+        entry = self.store.get_conflict("seed_fact")
+        idx = next(i for i, c in enumerate(entry["claims"]) if c["claim"] == "8000")
+        self.store.resolve_conflict(fact_key="seed_fact", winner_index=idx, resolver="pm",
+                                    reason="评审会拍板", session_id="s1")
+        fact = [f for f in self.store.list_facts() if f["fact_key"] == "seed_fact"][0]
+        self.assertTrue(fact["preset"])
+        self.assertEqual(fact["status"], "resolved")
+
     def test_seeded_declaration(self):
         self.store.mark_seeded("history", "budget")
         self.store.mark_seeded("history", "budget")  # 去重
@@ -364,6 +423,59 @@ class MemoryLayerTest(unittest.TestCase):
         self.assertEqual(snap["summary"]["seeded_count"], 2)
         reloaded = MemoryStore(client=self.fake, ledger_path=self.ledger)
         self.assertTrue(reloaded.is_seeded("users"))
+
+    def test_rebuild_shield_survives_reopened_conflict(self):
+        """遗忘→重建→又重开冲突：rebuilt_at 遮挡标记不能被覆盖丢掉。
+
+        这是 1 号自查抓到的真 bug：write_core 写 facts[fact_key] 时整块覆盖，
+        非重建分支没继承 rebuilt_at，于是重建前的旧记忆（含旧裁决）会重新冒出来。
+        """
+        self.store.write_core("预算 8000 元", agent_id="pm", session_id="s2",
+                              fact_key="budget", source="评审会", claim="8000")
+        self.store.resolve_conflict(fact_key="budget", winner_index=1, resolver="pm",
+                                    reason="评审会拍板", session_id="s2")
+        self.store.forget("budget", reason="整个作废")
+        self.store.write_core("按新口径预算 6000 元", agent_id="pm", session_id="s3",
+                              fact_key="budget", source="复盘会", claim="6000")
+        rebuilt_at = self.store.ledger["facts"]["budget"]["rebuilt_at"]
+        # 重建后出现新冲突 → 重开一轮（走的是「非重建」写入分支）
+        self.store.write_core("财务说只有 4000", agent_id="writer", session_id="s4",
+                              fact_key="budget", source="财务", claim="4000")
+        self.assertEqual(self.store.ledger["facts"]["budget"].get("rebuilt_at"), rebuilt_at,
+                         "重开冲突后 rebuilt_at 必须还在")
+        # 重建前的旧记忆仍然被屏蔽：只剩重建那条 + 新说法那条
+        texts = [h["memory"] for h in self.store.search_core("预算", top_k=10)
+                 if self.store._metadata(h).get("fact_key") == "budget"]
+        self.assertNotIn("预算 8000 元", texts)
+        self.assertIn("按新口径预算 6000 元", texts)
+        self.assertIn("财务说只有 4000", texts)
+
+    def test_time_compare_handles_z_and_offset_formats(self):
+        """服务端 created_at 是 ...Z，本地 isoformat 是 +00:00，两种格式必须能正确比较。"""
+        ts = 1796112000000  # 2026-12-01 08:00 UTC
+        self.store.write_core("预置旧事实", agent_id="researcher", session_id="s0",
+                              fact_key="zfmt", claim="zfmt", check_conflict=False,
+                              timestamp_ms=ts)
+        ts_later = ts + 86_400_000  # 晚一天
+        self.store.write_core("预置新事实", agent_id="researcher", session_id="s0",
+                              fact_key="zfmt2", claim="zfmt2", check_conflict=False,
+                              timestamp_ms=ts_later)
+        # 手动塞一条 Z 结尾的 created_at 命中，模拟服务端原样返回
+        hit_z = {"memory": "服务端格式的一条", "created_at": "2026-12-01T08:00:00Z",
+                 "metadata": {"fact_key": "zfmt"}}
+        hit_off = {"memory": "本地格式的一条", "created_at": "2026-12-02T08:00:00+00:00",
+                   "metadata": {"fact_key": "zfmt2"}}
+        self.assertLess(self.store._ts(hit_z["created_at"]),
+                        self.store._ts(hit_off["created_at"]),
+                        "Z 结尾和 +00:00 结尾要能正确比大小")
+        # list_facts 按时间升序：早写入的在前，两种格式混着也不能乱
+        keys = [f["fact_key"] for f in self.store.list_facts()
+                if f["fact_key"] in ("zfmt", "zfmt2")]
+        self.assertEqual(keys, ["zfmt", "zfmt2"])
+        # 解析不了的时间当「无穷早」，不会炸也不会被当成最新
+        self.assertIsNone(self.store._ts("不是时间"))
+        self.assertLess(self.store._ts("不是时间") or self.store._time_or_min(None),
+                        self.store._ts("2026-12-01T08:00:00Z"))
 
     def test_custom_app_id_isolates_smoke_data(self):
         smoke = MemoryStore(client=self.fake, ledger_path=self.ledger + ".smoke",

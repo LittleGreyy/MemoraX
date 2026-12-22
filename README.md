@@ -93,7 +93,7 @@ scripts/
 常用命令（都不需要 Key）：
 
 ```bash
-python -m unittest tests.test_memory_layer -v   # 单元测试（29 个）
+python -m unittest tests.test_memory_layer -v   # 单元测试（34 个）
 python scripts/smoke_test.py --dry-run          # 全链路冒烟，假服务 + 临时账本
 python scripts/seed_history.py --list           # 看预置历史清单（不写）
 python scripts/seed_history.py --dry-run        # 假服务走一遍灌入，临时账本
@@ -102,12 +102,12 @@ python scripts/seed_history.py --dry-run        # 假服务走一遍灌入，临
 拿到 Key、在 `.env` 填好 `MEMORAX_API_KEY` 之后：
 
 ```bash
-python scripts/smoke_test.py                    # 真服务冒烟：独立 app_id=t7-agent-memory-smoke，不碰演示数据
+python scripts/smoke_test.py                    # 真服务冒烟：每次换新 app_id=t7-agent-memory-smoke-<时间>，不碰演示数据，可反复跑
 python scripts/seed_history.py                  # 真写预置历史（幂等可续跑，写一条记一条）
 ```
 
 账本 `conflict_ledger.json` 默认在仓库根目录（已 gitignore，是运行时状态）；冒烟脚本用独立的
-`conflict_ledger.smoke.json`，和演示数据分开。
+`conflict_ledger.smoke.json`（每次真跑前自动清空），和演示数据分开。
 
 1 号已经把地基搭好。2 号、3 号不要直接碰 HTTP,统一调 `MemoryStore`:
 

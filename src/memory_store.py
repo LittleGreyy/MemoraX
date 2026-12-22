@@ -19,8 +19,11 @@
 - 记忆容量有上限（CAPACITY），淘汰是软删除：账本记 archived，检索时过滤掉。
   MemoraX 没有删除接口，别在答辩里说"调了删除接口"。
 - 账本四种状态：conflicts（冲突/裁决）、archived（遗忘/淘汰）、facts（事实索引）、seeded（预置声明）。
-  已裁决的 fact_key 若又出现不同说法 → 上一轮整轮归档到 history，重新开一轮冲突；
-  已遗忘的 fact_key 再写入 → 视为重建（facts[fact_key].rebuilt_at），早于重建时间的旧记录检索时屏蔽。
+  已裁决的 fact_key 若又出现不同说法 → 上一轮整轮归档到 history，重新开一轮冲突（上一轮被淘汰的
+  旧说法不再显示、也不再参与比对）；已遗忘的 fact_key 再写入 → 视为重建（facts[fact_key].rebuilt_at），
+  早于重建时间的旧记录检索时屏蔽。已裁决后又写入与胜者一致的说法 → 不算冲突，照常可见。
+- 时间比较一律先归一化（_ts）：服务端 created_at 是 "...Z"，本地 isoformat() 是 "+00:00"，
+  直接比字符串会错位。
 
 对外 API 一览（2 号、3 号只用这些）：
     store.write_core(content, agent_id=, session_id=, fact_key=, source=, claim=,
@@ -81,6 +84,9 @@ CAPACITY = {"core_max_facts": 30}
 # 记忆检索时多取一些候选，再在本地按域过滤；服务端 top_k 会翻倍，别开太大
 _CANDIDATE_FACTOR = 3
 
+# 时间解析失败的兜底值：当作「无穷早」，排序/比较时不会炸，也不会被误判成最新
+_MIN_TIME = datetime.min.replace(tzinfo=timezone.utc)
+
 
 def abs_time():
     """绝对时间（ISO 8601）。「上周」「昨天」入库即失真，一律转绝对时间。"""
@@ -122,13 +128,21 @@ class MemoryStore:
 
         潜在冲突的情形（先登记「待裁决」，两边说法都保留，检索照常能搜到）：
         - 库里已有同 fact_key 的不同说法（靠 detect_conflict 语义检索发现）→ 登记两边，last_conflict 有值；
-        - 没搜到旧说法、但账本里本来就挂着另一条说法（比如上一条已被 forget 或检索没召回）→ 也登记。
+        - 没搜到旧说法、但账本里本来就挂着另一条说法（比如检索没召回）→ 也登记。
+
+        另外两种特殊情形会自动处理，不报冲突：
+        - 这个 fact_key 之前被 forget 过 → 视为重建（设 rebuilt_at 屏蔽旧记录，旧冲突归档到 history）；
+        - 已裁决、又写了与胜者一致的 claim → 标记 resolution_consistent，检索时照常可见。
+        已裁决、又写了不同 claim → 重开一轮冲突（上一轮整轮进 history，旧说法不再出现）。
         """
         claim_text = claim if claim is not None else content
         written_at = iso_from_ms(timestamp_ms) if timestamp_ms is not None else abs_time()
         self.last_conflict = None
         new_norm = self._norm(claim_text)
         entry = self.ledger["conflicts"].get(fact_key) if fact_key else None
+        # 这条 fact_key 之前是否被遗忘后重建过（重建前的旧记忆一律作废，见 rebuilt_at）
+        prior_rebuilt_at = ((self.ledger["facts"].get(fact_key) or {}).get("rebuilt_at")
+                            if fact_key else None)
         rebuilt_at = None
         others = []
         potential = False
@@ -151,19 +165,8 @@ class MemoryStore:
                 # 裁决之后又有人说了和胜者一致的话：不算冲突，照常可见
                 follows_resolution = True
             elif check_conflict:
-                # 已裁决的事实又冒出不同说法：上一轮「说法+裁决」整轮归档到 history，
-                # 新一轮以胜者说法为一方、新说法为另一方，重新开一轮冲突
-                w = entry["resolved"]
-                entry.setdefault("history", []).append({
-                    "claims": copy.deepcopy(entry["claims"]), "resolved": copy.deepcopy(w),
-                })
-                entry["claims"] = [{
-                    "claim": w.get("winner"),
-                    "source": w.get("winner_source") or "上一轮裁决",
-                    "agent_id": w.get("winner_agent_id") or w.get("resolver") or "unknown",
-                    "at": w.get("at") or abs_time(),
-                }]
-                entry["resolved"] = None
+                # 已裁决的事实又冒出不同说法：上一轮整轮归档到 history，重新开一轮冲突
+                self._reopen_locked(entry)
                 reopened = entry
         elif fact_key and check_conflict:
             others = self.detect_conflict(fact_key, claim_text)
@@ -171,7 +174,8 @@ class MemoryStore:
             info = self.ledger["facts"].get(fact_key) or {}
             rebuilt_at = info.get("rebuilt_at")
             if rebuilt_at:
-                others = [h for h in others if self._sort_time(h) >= rebuilt_at]
+                cutoff = self._time_or_min(rebuilt_at)
+                others = [h for h in others if self._time_or_min(self._sort_time(h)) >= cutoff]
             if not others and entry and entry.get("claims"):
                 # 没搜到旧说法，但账本里已有另一条说法（检索没召回）→ 潜在冲突，先登记
                 if any(self._norm(c.get("claim")) != new_norm for c in entry["claims"]):
@@ -195,21 +199,34 @@ class MemoryStore:
         if fact_key:
             # 同一个 fact_key 重新写入 = 恢复这条事实（之前被 forget 过也重新可见）
             self.ledger["archived"].pop(fact_key, None)
+            prior_info = self.ledger["facts"].get(fact_key) or {}
+            # 预置来源是「这条事实的源头」属性：预置历史里的 fact_key 被现场改写后
+            # 仍要能标出来源，不能因为覆盖索引就把 preset 标记洗掉了
+            carried_preset = bool(prior_info.get("preset")
+                                  or str(prior_info.get("origin") or "").startswith("preset:"))
             # 本地事实索引：容量淘汰按它排序，不依赖语义检索能召回全部事实
             self.ledger["facts"][fact_key] = {
                 "written_at": metadata["written_at"], "agent_id": agent_id,
                 "claim": claim_text, "source": source, "origin": origin,
+                "preset": bool(carried_preset or origin or self.is_seeded(fact_key)),
             }
-            if rebuilt_at:
-                # 检索时用来屏蔽「重建之前」的旧记忆（那个 fact_key 被忘前的残留）
-                self.ledger["facts"][fact_key]["rebuilt_at"] = rebuilt_at
+            # 检索时用来屏蔽「重建之前」的旧记忆（那个 fact_key 被忘前/上一轮留下的残留）。
+            # 本次写入若不是重建（比如裁决后重开一轮冲突），必须把原有的 rebuilt_at 继承下来，
+            # 否则索引被整块覆盖后遮挡标记丢失，重建前的旧记录会重新冒出来。
+            shield = rebuilt_at or prior_rebuilt_at
+            if shield:
+                self.ledger["facts"][fact_key]["rebuilt_at"] = shield
             if others or reopened is not None or potential:
                 # 旧说法先从检索结果里补登记，再登记新说法，账本里就是两边各一条
+                retired = self._retired_norms(entry) if entry else set()
                 for hit in others:
                     meta = self._metadata(hit)
                     old_claim = meta.get("claim")
                     if old_claim is None:
                         old_claim = hit.get("memory", "")
+                    # 上一轮已被淘汰的旧说法不再拉回本轮（否则重开一轮又变成三条说法）
+                    if self._norm(old_claim) in retired:
+                        continue
                     self._record_conflict_locked(
                         fact_key, old_claim,
                         meta.get("source") or "未注明",
@@ -263,7 +280,12 @@ class MemoryStore:
     # ---------- 交接包 ----------
     def write_handoff(self, *, from_agent, to_agent, session_id, packet, timestamp_ms=None,
                       origin=None):
-        """写交接包：只放压缩摘要（3-5 条核心 + 固定字段），不复制原文。"""
+        """写交接包：只放压缩摘要（3-5 条核心 + 固定字段），不复制原文。
+
+        packet 是 dict，必须包含 HANDOFF_FIELDS 的 7 个字段（空字段可给 None / []，会写成「无」）。
+        """
+        if not isinstance(packet, dict):
+            raise ValueError(f"packet 必须是 dict，收到的是 {type(packet).__name__}")
         missing = [f for f in HANDOFF_FIELDS if f not in packet]
         if missing:
             raise ValueError(f"交接包缺字段: {missing}")
@@ -300,7 +322,7 @@ class MemoryStore:
             # metadata 里有 to_agent 就按它精确匹配；丢了就退回正文首行「→ pm」兜底
             if self._handoff_target(hit) == to_agent:
                 matched.append(hit)
-        matched.sort(key=self._sort_time, reverse=True)
+        matched.sort(key=lambda h: self._time_or_min(self._sort_time(h)), reverse=True)
         return matched[:top_k]
 
     def can_read(self, agent_id, hit):
@@ -325,19 +347,22 @@ class MemoryStore:
         entry = self.ledger["conflicts"].get(fact_key)
         if entry and entry.get("resolved"):
             return []
+        retired = self._retired_norms(entry) if entry else set()
         hits = self._search(SHARED_USER, claim, top_k=max(top_k * 2, 10))
         others = []
         new_claim = self._norm(claim)
         for hit in hits:
             meta = self._metadata(hit)
-            if meta.get("fact_key") != fact_key or meta.get("resolution"):
+            if meta.get("fact_key") != fact_key:
+                continue
+            if meta.get("resolution") is True or str(meta.get("resolution")).lower() == "true":
                 continue
             if self._domain(hit) == "handoff":
                 continue
             old_claim = meta.get("claim")
             if old_claim is None:
                 old_claim = hit.get("memory", "")
-            if self._norm(old_claim) == new_claim:
+            if self._norm(old_claim) == new_claim or self._norm(old_claim) in retired:
                 continue
             others.append(hit)
         return others
@@ -346,7 +371,13 @@ class MemoryStore:
         """发现同一事实有两种说法时登记。两条都保留，不直接合并。
 
         同一说法（忽略空白）只记一次，重复登记不会产生第三条。
+        已裁决的冲突又登记了不同说法 → 和 write_core 一样重开一轮（上一轮归档到 history）。
         """
+        entry = self.ledger["conflicts"].get(fact_key)
+        if entry and entry.get("resolved"):
+            winner_norm = self._norm(entry["resolved"].get("winner"))
+            if self._norm(claim) != winner_norm:
+                self._reopen_locked(entry)
         entry = self._record_conflict_locked(fact_key, claim, source, agent_id)
         self._save_ledger()
         return copy.deepcopy(entry)
@@ -419,9 +450,10 @@ class MemoryStore:
         老数据再借助一次检索发现。已遗忘的不计。
         """
         max_facts = CAPACITY["core_max_facts"] if max_facts is None else max_facts
+        # fact_key -> 用于淘汰排序的时间（统一成 datetime，避免字符串和 datetime 混着排序）
         visible = {}
         for item in self.list_facts():
-            visible[item["fact_key"]] = item["written_at"] or ""
+            visible[item["fact_key"]] = self._time_or_min(item["written_at"])
         hits = self._search(SHARED_USER, query, top_k=50)
         for hit in hits:
             meta = self._metadata(hit)
@@ -429,7 +461,7 @@ class MemoryStore:
                 continue
             fact_key = meta.get("fact_key")
             if fact_key and fact_key not in visible and not self.is_archived(fact_key):
-                visible[fact_key] = self._sort_time(hit)
+                visible[fact_key] = self._time_or_min(self._sort_time(hit))
         if len(visible) <= max_facts:
             return []
         evicted = []
@@ -467,7 +499,8 @@ class MemoryStore:
                 "agent_id": info.get("agent_id"),
                 "written_at": written_at,
                 "origin": info.get("origin"),
-                "preset": bool(info.get("origin") or self.is_seeded(fact_key)),
+                "preset": bool(info.get("preset") or info.get("origin")
+                               or self.is_seeded(fact_key)),
                 "status": status,
             }
             if resolved:
@@ -476,7 +509,7 @@ class MemoryStore:
             if status == "conflict":
                 item["claims"] = copy.deepcopy(entry["claims"])
             facts.append(item)
-        facts.sort(key=lambda f: f["written_at"] or "")
+        facts.sort(key=lambda f: self._time_or_min(f["written_at"]))
         return facts
 
     def ledger_snapshot(self):
@@ -536,6 +569,24 @@ class MemoryStore:
             return "无"
         return str(value)
 
+    def _reopen_locked(self, entry):
+        """已裁决的冲突又出现不同说法：上一轮整轮归档到 history，开新一轮。
+
+        新一轮以原胜者说法为一方，等调用方把新说法登记进来就是两边。
+        """
+        w = entry["resolved"]
+        entry.setdefault("history", []).append({
+            "claims": copy.deepcopy(entry["claims"]), "resolved": copy.deepcopy(w),
+        })
+        entry["claims"] = [{
+            "claim": w.get("winner"),
+            "source": w.get("winner_source") or "上一轮裁决",
+            "agent_id": w.get("winner_agent_id") or w.get("resolver") or "unknown",
+            "at": w.get("at") or abs_time(),
+        }]
+        entry["resolved"] = None
+        return entry
+
     def _record_conflict_locked(self, fact_key, claim, source, agent_id):
         """登记说法（不落盘，由调用方统一保存）。同一说法只记一次。"""
         entry = self.ledger["conflicts"].setdefault(fact_key, {"claims": [], "resolved": None})
@@ -590,7 +641,15 @@ class MemoryStore:
             json.dump(self.ledger, f, ensure_ascii=False, indent=2)
 
     def _apply_ledger(self, hits):
-        """检索结果过滤：软删除/被重建取代的旧记录剔除；裁决过的 fact_key 只保留裁决记录本身。"""
+        """检索结果过滤。
+
+        四种状态分别处理：
+        - 已遗忘（archived）→ 剔除；
+        - 重建过（rebuilt_at）→ 重建之前写的记录一律剔除；
+        - 已裁决（resolved）→ 只留本轮裁决记录 + 和胜者一致的说法；
+        - 未裁决但有两条以上说法（open）→ 只留当前两边的说法，旧轮次的裁决记录、
+          已被淘汰的旧说法都不显示（防止同一个事实搜出三条互相打架的说法）。
+        """
         filtered = []
         archived = self.ledger["archived"]
         for hit in hits:
@@ -603,30 +662,122 @@ class MemoryStore:
                 # 这条 fact_key 被遗忘后又重建过：重建之前写的记录（含旧裁决）不再算数；
                 # 重建那条本身 written_at == rebuilt_at，不算「之前」
                 hit_time = self._sort_time(hit)
-                if not hit_time or hit_time < info["rebuilt_at"]:
+                if hit_time is None or hit_time < self._time_or_min(info["rebuilt_at"]):
                     continue
             entry = self.ledger["conflicts"].get(fact_key) if fact_key else None
-            if entry and entry.get("resolved") and not self._is_resolution_hit(hit, fact_key):
-                continue
+            if entry:
+                resolved = entry.get("resolved")
+                if resolved:
+                    # 已裁决：只留本轮裁决记录 + 裁决后写的、与胜者一致的话
+                    keep = (self._is_resolution_hit(hit, fact_key)
+                            or self._resolution_consistent(hit))
+                    if not keep:
+                        continue
+                elif len(entry.get("claims", [])) >= 2:
+                    # 未裁决的多说法：踢掉上一轮已被淘汰的旧说法和旧裁决记录，
+                    # 避免同一个事实搜出三条以上互相打架的说法
+                    if self._looks_like_resolution(hit, fact_key):
+                        continue
+                    if self._is_retired_claim(hit, entry):
+                        continue
             filtered.append(hit)
         return filtered
 
     @staticmethod
-    def _is_resolution_hit(hit, fact_key):
+    def _retired_norms(entry):
+        """上一轮已被淘汰、且不在本轮 claims 里的旧说法（归一化后的集合）。"""
+        current = {MemoryStore._norm(c.get("claim")) for c in entry.get("claims", [])}
+        retired = set()
+        for old in entry.get("history", []) or []:
+            for c in old.get("claims", []) or []:
+                norm = MemoryStore._norm(c.get("claim"))
+                if norm and norm not in current:
+                    retired.add(norm)
+        return retired
+
+    @staticmethod
+    def _is_retired_claim(hit, entry):
+        """这条命中说的是不是「上一轮已被淘汰」的旧说法。
+
+        重开一轮冲突后，entry.claims 只留新一轮的双方，上一轮的说法都归档在 history。
+        那些旧说法在 MemoraX 里还躺着，检索时得挡住。
+        """
+        retired = MemoryStore._retired_norms(entry)
+        return bool(retired) and MemoryStore._claim_of(hit) in retired
+
+    @staticmethod
+    def _resolution_consistent(hit):
+        meta = MemoryStore._metadata(hit)
+        flag = meta.get("resolution_consistent")
+        return flag is True or str(flag).lower() == "true"
+
+    @staticmethod
+    def _claim_of(hit):
+        """取一条命中的规范说法（metadata.claim，没有就退回正文），归一化后返回。"""
+        meta = MemoryStore._metadata(hit)
+        claim = meta.get("claim")
+        if claim is None:
+            claim = hit.get("memory", "")
+        return MemoryStore._norm(claim)
+
+    @staticmethod
+    def _looks_like_resolution(hit, fact_key):
         meta = MemoryStore._metadata(hit)
         if meta.get("resolution") is True or str(meta.get("resolution")).lower() == "true":
-            return True
-        # 裁决之后写的、和胜者说法一致的话，也算一致记录，保留可见
-        flag = meta.get("resolution_consistent")
-        if flag is True or str(flag).lower() == "true":
             return True
         text = str(hit.get("memory", ""))
         return text.startswith("【裁决】") and fact_key in text
 
+    def _is_resolution_hit(self, hit, fact_key):
+        """这条命中是不是该 fact_key「当前这一轮」裁决写下的记录。
+
+        账本 history 里留着上一轮的裁决记录，MemoraX 里那条旧记录也还在；
+        靠 written_at == resolved.at 认当前这一条，旧轮次的不算。
+        """
+        if not self._looks_like_resolution(hit, fact_key):
+            return False
+        entry = self.ledger["conflicts"].get(fact_key) or {}
+        resolved = entry.get("resolved")
+        if not resolved:
+            return False
+        meta = self._metadata(hit)
+        if meta.get("written_at") and resolved.get("at"):
+            return meta.get("written_at") == resolved.get("at")
+        return self._norm(meta.get("claim")) == self._norm(resolved.get("winner"))
+
     @staticmethod
-    def _sort_time(hit):
-        meta = MemoryStore._metadata(hit)
-        return meta.get("written_at") or hit.get("created_at") or ""
+    def _ts(value):
+        """ISO 时间字符串 → 可比较的 datetime（统一成 UTC）。解析不了返回 None。
+
+        服务端 created_at 形如 "2026-11-06T00:00:00Z"，本地 isoformat() 形如
+        "2026-12-01T08:00:00+00:00"，直接按字符串比字典序会错位（"+" < "Z"），
+        所以凡是要比较时间的地方都先走这里归一化。
+        """
+        if isinstance(value, datetime):
+            return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        if not value:
+            return None
+        text = str(value).strip()
+        if not text:
+            return None
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        try:
+            dt = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+    @classmethod
+    def _time_or_min(cls, value):
+        """解析不了的时间当「无穷早」，排序/比较时不会炸，也不会误判为最新。"""
+        return cls._ts(value) or _MIN_TIME
+
+    @classmethod
+    def _sort_time(cls, hit):
+        """排序用时间：优先 metadata.written_at，退回服务端 created_at。返回 datetime 或 None。"""
+        meta = cls._metadata(hit)
+        return cls._ts(meta.get("written_at") or hit.get("created_at"))
 
     @staticmethod
     def _handoff_target(hit):

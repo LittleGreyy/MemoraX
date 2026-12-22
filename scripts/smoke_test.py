@@ -7,9 +7,11 @@
     python scripts/smoke_test.py --dry-run   # 离线：假服务 + 临时账本，不烧配额、不连网（先跑这个）
     python scripts/smoke_test.py             # 真服务：需要 .env 里的 MEMORAX_API_KEY
 
-安全：真服务模式用独立 app_id=t7-agent-memory-smoke 和独立账本 conflict_ledger.smoke.json，
-     不会污染演示数据（演示数据 app_id=t7-agent-memory）。MemoraX 没有删除接口，
-     真服务跑完会留下一些 smoke_ 前缀的记忆，属于正常（量很小）。
+安全：真服务模式每次用独立 app_id=t7-agent-memory-smoke-<时间戳> 和独立账本
+     conflict_ledger.smoke.json（开跑前清空上次的本地账本），不会污染演示数据
+     （演示数据 app_id=t7-agent-memory）。每次 app_id 不同，所以重复跑不会和
+     上次冒烟留在 MemoraX 里的记忆互相干扰。MemoraX 没有删除接口，跑完会留下
+     几批 smoke_ 前缀的冒烟记忆，属于正常（量很小）。
 """
 
 import argparse
@@ -228,9 +230,21 @@ def main(argv=None):
         if not os.environ.get("MEMORAX_API_KEY") and not (ROOT / ".env").is_file():
             print("没找到 MEMORAX_API_KEY（.env 或环境变量）。先用 --dry-run 离线验证流程。")
             return 2
-        store = MemoryStore(ledger_path=str(SMOKE_LEDGER), app_id=SMOKE_APP_ID)
-        print(f"[真服务] app_id={SMOKE_APP_ID}，账本={SMOKE_LEDGER}")
-        print("注意：MemoraX 没有删除接口，跑完会留下 smoke_ 前缀的记忆（不影响演示数据）")
+        # 每次真跑都换一个新 app_id，并清掉上次的冒烟账本：
+        # MemoraX 没有删除接口，上次跑留在服务端的冒烟记忆还会被召回；旧账本也带着
+        # 上次的裁决/遗忘状态。不这样做的话第二次跑必有 5 项 FAIL（本地已验证过）。
+        run_id = time.strftime("%Y%m%d-%H%M%S")
+        app_id = f"{SMOKE_APP_ID}-{run_id}"
+        try:
+            os.remove(SMOKE_LEDGER)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:  # 比如文件被别的程序占着
+            print(f"旧冒烟账本删不掉（{exc}），请手动删除 {SMOKE_LEDGER} 后再跑，避免旧状态干扰")
+            return 3
+        store = MemoryStore(ledger_path=str(SMOKE_LEDGER), app_id=app_id)
+        print(f"[真服务] app_id={app_id}，账本={SMOKE_LEDGER}（每次换新 app_id、清空旧账本）")
+        print("注意：MemoraX 没有删除接口，每次会留下几批 smoke_ 前缀的记忆（不影响演示数据）")
         failed = run(store, cleanup=None)
 
     print("\n" + "=" * 60)

@@ -835,7 +835,8 @@
       return (
         '<button type="button" class="search-hit' + (h.is_resolution ? " is-res" : "") + '" data-hit-fact="' + esc(h.fact_key || "") + '">' +
           (h.is_resolution ? '<span class="pill pill-resolved">裁决记录</span>' : h.preset ? '<span class="pill pill-preset">预置</span>' : '<span class="pill pill-live">现场</span>') +
-          '<span class="sh-main"><b>' + esc(h.claim || h.text.slice(0, 40)) + "</b><span class=\"sh-meta\">" + esc(meta) + "</span></span>" +
+          '<span class="sh-main"><b>' + esc(h.claim || h.text.slice(0, 40)) + '</b><span class="sh-meta">' + esc(meta) + "</span></span>" +
+          '<span class="sh-arrow" aria-hidden="true">' + icon("chevronDown", 14) + "</span>" +
         "</button>"
       );
     }).join("");

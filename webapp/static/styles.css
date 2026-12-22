@@ -1291,3 +1291,20 @@ button:focus-visible, .tab:focus-visible, .step:focus-visible, .fact-chip:focus-
 .modal .note:nth-of-type(4) { border-left-color: var(--plum); }
 .modal .note b { display: inline-block; margin-bottom: 2px; }
 .modal .modal-actions .btn { min-width: 96px; }
+
+/* 搜索命中条目：右侧箭头提示可点开 */
+.search-hit { transition: border-color .15s, background .15s, transform .1s; }
+.search-hit:hover { background: #fff; transform: translateY(-1px); }
+.search-hit .sh-arrow { color: var(--ink-3); flex: none; display: grid; place-items: center; transform: rotate(-90deg); }
+.search-hit:hover .sh-arrow { color: var(--forest-2); }
+.search-hit .pill { flex: none; }
+
+/* toast 自动消失进度线 */
+.toast { position: relative; overflow: hidden; }
+.toast::after {
+  content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 100%;
+  background: rgba(255, 255, 255, .35); transform-origin: left center;
+  animation: toastLife 3.6s linear forwards;
+}
+.toast.is-err::after { animation-duration: 5.2s; background: rgba(255, 255, 255, .45); }
+@keyframes toastLife { from { transform: scaleX(1); } to { transform: scaleX(0); } }

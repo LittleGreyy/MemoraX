@@ -1308,3 +1308,17 @@ button:focus-visible, .tab:focus-visible, .step:focus-visible, .fact-chip:focus-
 }
 .toast.is-err::after { animation-duration: 5.2s; background: rgba(255, 255, 255, .45); }
 @keyframes toastLife { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+
+/* Tabs 图标与文字对齐 */
+.tab .ico { opacity: .75; }
+.tab.is-active .ico { opacity: 1; color: var(--moss); }
+.tab { align-items: center; }
+
+/* 顶栏按钮里的图标间距 */
+.btn-ghost-dark .ico { margin-right: 3px; vertical-align: -2px; }
+
+/* tab 图标：引号图标在 15px 下加粗一档，辨识度更好 */
+.tab[data-view="provenance"] .ico { stroke-width: 2.1; }
+.tab[data-view="conflict"] .ico { stroke-width: 1.9; }
+.tab[data-view="network"] .ico { stroke-width: 1.9; }
+.tab .ico { width: 16px; height: 16px; }

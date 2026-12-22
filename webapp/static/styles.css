@@ -1326,3 +1326,7 @@ button:focus-visible, .tab:focus-visible, .step:focus-visible, .fact-chip:focus-
 /* toast 单行显示，超长省略，避免遮太多 */
 .toast { max-width: min(420px, 88vw); white-space: nowrap; }
 .toast > span:not(.t-dot) { overflow: hidden; text-overflow: ellipsis; }
+
+.prov-list { gap: 12px; }
+.concl { padding: 15px 18px 14px; }
+.concl-head { margin-bottom: 0; }

@@ -18,7 +18,7 @@
 
   const state = {
     data: null,
-    view: "network",        // network | conflict | provenance
+    view: "network",        // network | timeline | conflict | provenance
     viewpoint: "all",       // all | researcher | pm | writer
     focusFact: null,        // 记忆网络里点了哪条事实（高亮）
     hoverFact: null,
@@ -32,6 +32,8 @@
     judge: { winner: null, resolver: null, reason: "", error: "" },
     search: { query: "", loading: false, result: null, error: "" },
     auto: false,
+    timelineCut: 100,       // 时间轴滑块位置 0..100（100 = 全部显示）
+    tlPlaying: false,
   };
 
   /* ---------- 图标（内联 SVG 线性图标，统一 1.8 描边，不依赖 emoji 字体） ---------- */
@@ -144,6 +146,7 @@
     if (opts.reset) {
       state.seenFacts.clear(); state.seenHandoffs.clear(); state.seenConclusions.clear();
       state.focusFact = null; state.focusConclusion = null;
+      stopTimeline(); state.timelineCut = 100;
       closeDrawer(); closeModal();
       state.viewpoint = "all"; state.view = "network";
       state.judge = { winner: null, resolver: null, reason: "", error: "" };
@@ -186,6 +189,8 @@
     renderView();
     renderInspector();
     renderTerminal();
+    syncScene();
+    requestAnimationFrame(bindTilt);
   }
 
   function renderTop() {
@@ -324,6 +329,7 @@
   function renderView() {
     const host = $("#view");
     if (state.view === "network") host.innerHTML = viewNetwork();
+    else if (state.view === "timeline") host.innerHTML = viewTimeline();
     else if (state.view === "conflict") host.innerHTML = viewConflict();
     else host.innerHTML = viewProvenance();
     host.classList.remove("view-enter");
@@ -331,6 +337,7 @@
     void host.offsetWidth;
     host.classList.add("view-enter");
     if (state.view === "network") requestAnimationFrame(drawNetLines);
+    if (state.view === "timeline") requestAnimationFrame(bindTimeline);
     if (state.view === "conflict") requestAnimationFrame(fillJudgeDefaults);
   }
 
@@ -590,7 +597,132 @@
   }
 
   /* =====================================================================
-     视图 2 · 冲突裁决
+     视图 2 · 时间轴（21 天回放）
+     ===================================================================== */
+  function timelineBounds() {
+    const d = state.data;
+    const items = d.timeline || [];
+    const times = items.map((x) => Date.parse(x.at || "")).filter((t) => !isNaN(t));
+    if (!times.length) return null;
+    // 左端：最早时间的前一天；右端：max(最晚时间, 现在)
+    const min = Math.min.apply(null, times);
+    const max = Math.max(Math.max.apply(null, times), Date.now());
+    return { min: min - 12 * 3600 * 1000, max: max + 6 * 3600 * 1000 };
+  }
+
+  function viewTimeline() {
+    const d = state.data;
+    const items = (d.timeline || []).slice().sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    const bounds = timelineBounds();
+    if (!bounds || !items.length) {
+      return '<div class="empty-state"><div class="es-ico">' + icon("clock", 24) + '</div><h3>还没有可回放的时间轴</h3><p>预置历史写入后这里会出现 21 天的时间轴。</p></div>';
+    }
+    const total = Math.max(1, bounds.max - bounds.min);
+    const pos = (iso) => {
+      const t = Date.parse(iso || "");
+      if (isNaN(t)) return 0;
+      return Math.max(0, Math.min(100, ((t - bounds.min) / total) * 100));
+    };
+    const cur = state.timelineCut; // 0..100，null = 全显示
+    const cut = cur == null ? 100 : cur;
+    const visible = items.filter((x) => pos(x.at) <= cut + 0.001);
+    const hiddenCount = items.length - visible.length;
+    const days = Math.round(total / 86400000);
+    const fmtTick = (t) => {
+      const dt = new Date(t);
+      return String(dt.getMonth() + 1).padStart(2, "0") + "-" + String(dt.getDate()).padStart(2, "0");
+    };
+    const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => fmtTick(bounds.min + total * f));
+    const firstDay = fmtTick(bounds.min), lastDay = fmtTick(bounds.max);
+    const kindLabel = { fact: "写入事实", handoff: "交接包", private: "私有草稿", resolve: "裁决" };
+    const kindIcon = { fact: "pen", handoff: "inbox", private: "lock", resolve: "scale" };
+    // 三条泳道：事实/裁决在最上（贴着轨道），交接中间，私有最下；同泳道内按时间先后错开一点
+    const laneOf = { fact: 0, resolve: 0, handoff: 1, private: 2 };
+    const lastPos = {};
+    const dots = visible.map((x, i) => {
+      const p = pos(x.at);
+      const ac = x.agent_id || "pm";
+      const lane = laneOf[x.kind] == null ? 0 : laneOf[x.kind];
+      // 同一泳道里太近的点（<1.2%）交替上下错 14px，避免重叠
+      const key = lane + ":" + Math.round(p / 1.2);
+      lastPos[key] = (lastPos[key] || 0) + 1;
+      const jitter = ((lastPos[key] - 1) % 2) * 13;
+      const top = 26 + lane * 28 - jitter;
+      const clickAttr = x.kind === "fact" ? ' data-tl-fact="' + esc(x.fact_key || "") + '"'
+        : x.kind === "handoff" ? ' data-tl-handoff="' + esc(x.id || "") + '"'
+        : x.kind === "private" ? ' data-tl-private="' + esc(ac) + '"'
+        : ' data-tl-resolve="1"';
+      return '<button type="button" class="tl-dot tl-' + esc(x.kind) + ' agent-' + esc(ac) + '" style="left:' + p.toFixed(2) + '%;top:' + top + 'px" data-tl-idx="' + i + '"' + clickAttr + ' title="' + esc(fmtTime(x.at) + " · " + (kindLabel[x.kind] || x.kind) + " · " + (agentMeta(ac).name || ac) + " · " + x.label) + '">' +
+        '<span class="tl-dot-ico">' + icon(kindIcon[x.kind] || "pen", 11) + "</span></button>";
+    }).join("");
+
+    // 列表（倒序，最新在前）
+    const rows = visible.slice().reverse().map((x, ri) => {
+      const ac = x.agent_id || "pm";
+      const rowAttr = x.kind === "fact" ? ' data-tl-fact="' + esc(x.fact_key || "") + '"'
+        : x.kind === "handoff" ? ' data-tl-handoff="' + esc(x.id || "") + '"'
+        : x.kind === "private" ? ' data-tl-private="' + esc(ac) + '"'
+        : ' data-tl-resolve="1"';
+      return '<div class="tl-row agent-' + esc(ac) + '" role="button" tabindex="0"' + rowAttr + '>' +
+        '<span class="tl-when">' + esc(fmtTime(x.at)) + "</span>" +
+        '<span class="tl-kind">' + icon(kindIcon[x.kind] || "pen", 12) + esc(kindLabel[x.kind] || x.kind) + "</span>" +
+        '<span class="tl-who"><i class="agent-dot" style="background:var(--' + esc(ac) + ')"></i>' + esc((agentMeta(ac).name || ac).replace(" Agent", "")) + "</span>" +
+        '<span class="tl-label">' + esc(x.label) + "</span>" +
+        (x.kind === "handoff" && x.to_agent ? '<span class="tl-to">→ ' + esc(AGENT_SHORT[x.to_agent] || x.to_agent) + "</span>" : "") +
+        '<span class="pill ' + (x.preset ? "pill-preset" : "pill-live") + '">' + (x.preset ? "预置" : "现场") + "</span>" +
+      "</div>";
+    }).join("");
+
+    return (
+      '<div class="tl-wrap">' +
+        '<div class="tl-head">' +
+          '<div><h2>21 天记忆时间轴 <span class="muted" style="font-family:var(--sans);font-size:12.5px;font-weight:400">拖动滑块回放：三个 Agent 在什么时候写下了什么</span></h2>' +
+            '<div class="tl-sub">' + esc(firstDay) + " → " + esc(lastDay) + " · 共 " + days + " 天 · " + items.length + " 条记忆事件（预置 " + items.filter((x) => x.preset).length + " · 现场 " + items.filter((x) => !x.preset).length + "）</div></div>" +
+          '<div class="tl-play">' +
+            '<button type="button" class="btn btn-secondary btn-sm" data-act="tl-play">' + icon("play", 12) + (state.tlPlaying ? "暂停" : "回放") + "</button>" +
+            '<button type="button" class="btn btn-ghost btn-sm" data-act="tl-reset">' + icon("rotate", 13) + "回到全量</button>" +
+          "</div>" +
+        "</div>" +
+        '<div class="tl-track-box">' +
+          '<div class="tl-axis">' + ticks.map((t, i) => '<span>' + esc(t) + (i === ticks.length - 1 ? " · 现在" : "") + "</span>").join("") + "</div>" +
+          '<div class="tl-track">' +
+            '<div class="tl-rail"></div>' +
+            '<div class="tl-rail-fill" style="width:' + cut + '%"></div>' +
+            dots +
+          "</div>" +
+          '<input id="tl-slider" class="tl-slider" type="range" min="0" max="100" step="0.25" value="' + cut + '" aria-label="时间轴位置">' +
+          '<div class="tl-range-hint"><span>' + esc(fmtDay(bounds.min)) + '</span><span>' + esc(fmtDay(bounds.max)) + "</span></div>" +
+          '<div class="tl-status"><span class="pill pill-live">已显示 ' + visible.length + " / " + items.length + " 条</span>" +
+            (hiddenCount ? '<span class="muted" style="font-size:12.5px">还有 ' + hiddenCount + " 条在未来，往右拖</span>" : '<span class="muted" style="font-size:12.5px">已到最新</span>') +
+            '<span class="tl-legend">' +
+              '<span><i class="agent-dot" style="background:var(--researcher)"></i>调研</span>' +
+              '<span><i class="agent-dot" style="background:var(--pm)"></i>产品</span>' +
+              '<span><i class="agent-dot" style="background:var(--writer)"></i>写作</span>' +
+              '<span class="tl-legend-sep"></span>' +
+              '<span>' + icon("pen", 11) + "事实</span>" +
+              '<span>' + icon("inbox", 11) + "交接</span>" +
+              '<span>' + icon("lock", 11) + "私有</span>" +
+              '<span>' + icon("scale", 11) + "裁决</span>" +
+            "</span>" +
+          "</div>" +
+        "</div>" +
+        '<div class="tl-list">' + rows + "</div>" +
+      "</div>"
+    );
+  }
+
+  function bindTimeline() {
+    const slider = $("#tl-slider");
+    if (!slider) return;
+    slider.addEventListener("input", () => {
+      state.timelineCut = Number(slider.value);
+      state.tlPlaying = false;
+      render();
+    });
+  }
+
+  /* =====================================================================
+     视图 3 · 冲突裁决
      ===================================================================== */
   function claimBig(claim) {
     // 「3000」「8000」这类纯数字放大显示；其它说法原样
@@ -1347,6 +1479,7 @@
     try {
       const r = await api("POST", "/api/demo/step", { action });
       state.busy = false;
+      state.timelineCut = 100;
       applyState(r.state);
       if (action === "handoff") toast("交接完成：pm → writer 的交接包已写入", "ok");
       if (action === "conflict") toast("自动检出冲突：budget 出现 3000 / 8000 两种说法", "ok", { label: "去看看 →", view: "conflict" });
@@ -1375,6 +1508,7 @@
         fact_key: currentConflictKey(), winner_claim: j.winner, resolver: j.resolver, reason,
       });
       state.busy = false;
+      state.timelineCut = 100;
       applyState(r.state);
       state.judge.winner = j.winner;
       toast("裁决已写回：supersedes=" + currentConflictKey() + "，旧说法检索时被屏蔽", "ok");
@@ -1422,6 +1556,26 @@
   }
 
   function sleep(ms) { return new Promise((res) => setTimeout(res, ms)); }
+
+  let tlTimer = null;
+  function stopTimeline() {
+    if (tlTimer) { clearInterval(tlTimer); tlTimer = null; }
+    state.tlPlaying = false;
+  }
+  function toggleTimeline() {
+    if (state.tlPlaying) { stopTimeline(); render(); return; }
+    state.tlPlaying = true;
+    if (state.timelineCut == null || state.timelineCut >= 99.5) state.timelineCut = 0;
+    render();
+    tlTimer = setInterval(() => {
+      state.timelineCut = Math.min(100, (state.timelineCut || 0) + 1.2);
+      if (state.timelineCut >= 100) { stopTimeline(); }
+      // 只重画视图区，避免整页抖动
+      const host = $("#view");
+      if (host && state.view === "timeline") { host.innerHTML = viewTimeline(); bindTimeline(); }
+      else { stopTimeline(); render(); }
+    }, 90);
+  }
 
   async function doAuto() {
     // 自动演示：从当前步骤一路跑到结果变化（每步之间留停顿，让人看清变化）
@@ -1481,6 +1635,8 @@
     if (act === "auto") return doAuto();
     if (act === "goto-conflict") { state.view = "conflict"; render(); return; }
     if (act === "search") return doSearch();
+    if (act === "tl-reset") { stopTimeline(); state.timelineCut = 100; render(); return; }
+    if (act === "tl-play") return toggleTimeline();
   }
 
   /* =====================================================================
@@ -1502,7 +1658,7 @@
     if (actBtn) { ev.preventDefault(); runAction(actBtn.dataset.act, actBtn); return; }
 
     const tab = closest(".tab");
-    if (tab) { state.view = tab.dataset.view; render(); return; }
+    if (tab) { stopTimeline(); state.view = tab.dataset.view; render(); return; }
 
     const toastAct = closest("[data-toast-act]");
     if (toastAct) {
@@ -1603,6 +1759,16 @@
     const confTag = closest("[data-conflict-tag]");
     if (confTag) { state.view = "conflict"; render(); return; }
 
+    // 时间轴：点圆点或行 → 打开对应记忆详情
+    const tlFact = closest("[data-tl-fact]");
+    if (tlFact) { openDrawer({ type: "fact", key: tlFact.dataset.tlFact }); return; }
+    const tlHandoff = closest("[data-tl-handoff]");
+    if (tlHandoff) { openDrawer({ type: "handoff", key: tlHandoff.dataset.tlHandoff }); return; }
+    const tlPrivate = closest("[data-tl-private]");
+    if (tlPrivate) { openDrawer({ type: "private", key: tlPrivate.dataset.tlPrivate }); return; }
+    const tlResolve = closest("[data-tl-resolve]");
+    if (tlResolve) { state.view = "conflict"; render(); return; }
+
     const toggleC = closest("[data-toggle-concl]");
     if (toggleC) {
       const id = toggleC.dataset.toggleConcl;
@@ -1630,8 +1796,10 @@
     if (closeDr) { state.focusFact = null; closeDrawer(); render(); return; }
     if (t && t.id === "drawer-backdrop") { state.focusFact = null; closeDrawer(); render(); return; }
 
-    if (t && t.id === "btn-declare") { showDeclareModal(); return; }
-    if (t && t.id === "btn-reset") { showResetModal(); return; }
+    // 顶栏按钮里现在有 SVG 图标，点到的可能是子元素 → 用 closest 找按钮本身
+    if (closest("#btn-declare")) { showDeclareModal(); return; }
+    if (closest("#btn-theme")) { toggleTheme(); return; }
+    if (closest("#btn-reset")) { showResetModal(); return; }
   });
 
   document.addEventListener("input", (ev) => {
@@ -1665,7 +1833,390 @@
     if (state.view === "network") drawNetLines();
   }, { passive: true });
 
+  /* ---------- 主题（浅色 / 深色，存 localStorage） ---------- */
+  const THEME_KEY = "memorax-theme";
+  function applyTheme(theme) {
+    const t = theme === "dark" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", t);
+    const label = $("#theme-label");
+    if (label) label.textContent = t === "dark" ? "浅色" : "深色";
+    try { localStorage.setItem(THEME_KEY, t); } catch (e) { /* 隐私模式忽略 */ }
+    if (state.view === "network") requestAnimationFrame(drawNetLines);
+    if (scene3d.canvas) drawScene();
+  }
+  function initTheme() {
+    let saved = null;
+    try { saved = localStorage.getItem(THEME_KEY); } catch (e) { /* ignore */ }
+    const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    applyTheme(saved || (prefersDark ? "dark" : "light"));
+  }
+  function toggleTheme() {
+    const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+    applyTheme(cur === "dark" ? "light" : "dark");
+  }
+
+  /* =====================================================================
+     3D 记忆核心场景（Canvas 2D 手写透视投影，零依赖）
+     中心是共享核心记忆球，三个 Agent 沿倾斜轨道环绕；冲突时核心变琥珀并裂成两半
+     ===================================================================== */
+  const scene3d = {
+    canvas: null, ctx: null, raf: 0, w: 0, h: 0, dpr: 1, t: 0,
+    corePts: [], agents: [], sparks: [], running: false, visible: true, reduced: false,
+    state: { step: 0, open: false, resolved: false, winner: null },
+  };
+
+  function fibSphere(n) {
+    const pts = [];
+    const phi = Math.PI * (3 - Math.sqrt(5));
+    for (let i = 0; i < n; i++) {
+      const y = 1 - (i / (n - 1)) * 2;
+      const r = Math.sqrt(Math.max(0, 1 - y * y));
+      const th = phi * i;
+      pts.push({ x: Math.cos(th) * r, y: y, z: Math.sin(th) * r });
+    }
+    return pts;
+  }
+
+  function initScene() {
+    const canvas = $("#core-canvas");
+    if (!canvas) return;
+    scene3d.canvas = canvas;
+    scene3d.ctx = canvas.getContext("2d");
+    scene3d.corePts = fibSphere(170);
+    scene3d.reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    resizeScene();
+    if (window.ResizeObserver) {
+      new ResizeObserver(() => { resizeScene(); drawScene(); }).observe(canvas.parentElement);
+    } else {
+      window.addEventListener("resize", () => { resizeScene(); drawScene(); });
+    }
+    // 离屏暂停
+    if ("IntersectionObserver" in window) {
+      new IntersectionObserver((es) => {
+        scene3d.visible = es[0].isIntersecting;
+        if (scene3d.visible && !scene3d.reduced) startScene(); else cancelAnimationFrame(scene3d.raf);
+      }, { threshold: 0.05 }).observe(canvas.parentElement);
+    }
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) cancelAnimationFrame(scene3d.raf);
+      else if (!scene3d.reduced) startScene();
+    });
+    startScene();
+  }
+
+  function resizeScene() {
+    const c = scene3d.canvas;
+    if (!c) return;
+    const box = c.parentElement.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    scene3d.w = Math.max(240, box.width);
+    scene3d.h = Math.max(180, box.height);
+    scene3d.dpr = dpr;
+    c.width = Math.round(scene3d.w * dpr);
+    c.height = Math.round(scene3d.h * dpr);
+    c.style.width = scene3d.w + "px";
+    c.style.height = scene3d.h + "px";
+    scene3d.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function startScene() {
+    if (!scene3d.canvas || scene3d.running || scene3d.reduced) { drawScene(); return; }
+    scene3d.running = true;
+    const loop = () => {
+      if (!scene3d.visible || document.hidden) { scene3d.running = false; return; }
+      scene3d.t += 0.016;
+      drawScene();
+      scene3d.raf = requestAnimationFrame(loop);
+    };
+    scene3d.raf = requestAnimationFrame(loop);
+  }
+
+  function sceneTheme() {
+    const dark = document.documentElement.getAttribute("data-theme") === "dark";
+    return dark
+      ? { bg: "rgba(0,0,0,0)", core: "#6fb79b", coreDim: "rgba(111,183,155,", agent: ["#6fb79b", "#8db8dd", "#e0b06a"], amber: "#e8a85a", ink: "#e8ede8", muted: "#93a199", ring: "rgba(255,255,255,.10)" }
+      : { bg: "rgba(0,0,0,0)", core: "#2f6a54", coreDim: "rgba(47,106,84,", agent: ["#2f6a54", "#2b5d86", "#8a5a1c"], amber: "#b45309", ink: "#1c2621", muted: "#66716b", ring: "rgba(28,38,33,.10)" };
+  }
+
+  function project(p, cx, cy, fov) {
+    // 简单透视：z 越大越远
+    const scale = fov / (fov + p.z);
+    return { x: cx + p.x * scale, y: cy + p.y * scale, s: scale, z: p.z };
+  }
+
+  function drawScene() {
+    const ctx = scene3d.ctx;
+    if (!ctx) return;
+    const W = scene3d.w, H = scene3d.h, t = scene3d.t;
+    const th = sceneTheme();
+    const st = scene3d.state;
+    const cx = W * 0.5, cy = H * 0.47;
+    const R = Math.min(W, H) * 0.27;       // 核心半径
+    const fov = R * 3.2;
+    ctx.clearRect(0, 0, W, H);
+
+    // 背景柔光
+    const glowCol = st.open ? th.amber : (st.resolved ? th.core : th.core);
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 2.6);
+    g.addColorStop(0, hexA(glowCol, st.open ? 0.22 : 0.16));
+    g.addColorStop(1, hexA(glowCol, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    // 轨道环（3 个倾斜椭圆，陀螺仪感）
+    const rings = [
+      { rx: R * 2.35, ry: R * 0.68, rot: -0.2 + Math.sin(t * 0.3) * 0.05, speed: 0.25, col: th.ring },
+      { rx: R * 2.15, ry: R * 0.82, rot: 0.55, speed: -0.18, col: th.ring },
+      { rx: R * 1.9, ry: R * 0.52, rot: 1.25, speed: 0.12, col: th.ring },
+    ];
+    rings.forEach((r) => {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(r.rot);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r.rx, r.ry, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = r.col;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+    });
+
+    // 核心球：旋转点云
+    const rotY = t * 0.45, rotX = -0.35 + Math.sin(t * 0.22) * 0.12;
+    const cosY = Math.cos(rotY), sinY = Math.sin(rotY), cosX = Math.cos(rotX), sinX = Math.sin(rotX);
+    const pulse = st.open ? 0.5 + 0.5 * Math.sin(t * 4.2) : 1;
+    const pts = scene3d.corePts.map((p, i) => {
+      // 冲突时核心沿竖直方向裂开一点
+      const split = st.open ? (p.y > 0 ? 1 : -1) * (0.10 + 0.05 * pulse) : 0;
+      const splitZ = st.open ? (p.y > 0 ? 1 : -1) * (0.18 + 0.06 * pulse) : 0;
+      let x = p.x * R, y = (p.y + split) * R, z = (p.z + splitZ) * R;
+      // rotY
+      let x1 = x * cosY - z * sinY, z1 = x * sinY + z * cosY;
+      // rotX
+      let y1 = y * cosX - z1 * sinX, z2 = y * sinX + z1 * cosX;
+      return { x: x1, y: y1, z: z2, i };
+    });
+    pts.sort((a, b) => a.z - b.z);
+    pts.forEach((p) => {
+      const pr = project(p, cx, cy, fov);
+      const depth = (p.z + R) / (2 * R); // 0 近 1 远
+      const alpha = 0.15 + (1 - depth) * 0.75;
+      const rad = (1.1 + (1 - depth) * 1.5);
+      const col = st.open ? th.amber : (st.resolved ? th.core : th.core);
+      ctx.beginPath();
+      ctx.arc(pr.x, pr.y, rad * pr.s, 0, Math.PI * 2);
+      ctx.fillStyle = hexA(col, alpha);
+      ctx.fill();
+    });
+    // 玻璃球内发光 + 球体边线（3D 球感）
+    const ball = ctx.createRadialGradient(cx - R * 0.32, cy - R * 0.36, R * 0.05, cx, cy, R * 1.02);
+    ball.addColorStop(0, hexA(glowCol, st.open ? 0.26 : 0.20));
+    ball.addColorStop(0.55, hexA(glowCol, 0.05));
+    ball.addColorStop(1, hexA(glowCol, 0.0));
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.fillStyle = ball;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * 0.98, 0, Math.PI * 2);
+    ctx.strokeStyle = hexA(glowCol, st.open ? 0.4 + 0.25 * pulse : 0.26);
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+    // 球面高光点
+    ctx.beginPath();
+    ctx.arc(cx - R * 0.34, cy - R * 0.38, R * 0.2, 0, Math.PI * 2);
+    ctx.fillStyle = hexA("#ffffff", 0.10);
+    ctx.fill();
+    // 赤道环（球体旋转感）
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-0.32 + Math.sin(t * 0.5) * 0.06);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, R * 1.02, R * 0.28, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = hexA(glowCol, 0.35);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+
+    // 核心标签：贴在核心上方的弧形标题带里（不压点云）
+    ctx.save();
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = '700 ' + Math.round(R * 0.21) + 'px "Noto Serif SC", "Songti SC", SimSun, serif';
+    ctx.fillStyle = hexA(st.open ? th.amber : th.core, 0.9);
+    ctx.fillText("共享记忆核心", cx, cy - R * 1.46);
+    ctx.font = '600 ' + Math.round(R * 0.145) + 'px "Noto Sans SC", "PingFang SC", sans-serif';
+    ctx.fillStyle = th.muted;
+    ctx.fillText(st.open ? "冲突中 · 两种说法并存" : (st.resolved ? "已裁决 · 只留一条" : "所有 Agent 可读 · 写要带出处"), cx, cy + R * 1.56);
+    ctx.restore();
+
+    // 三个 Agent 沿轨道环绕
+    const agents = [
+      { id: "researcher", glyph: "研", col: th.agent[0], ang: 0.4, rx: R * 2.15, ry: R * 0.62, tilt: -0.2, speed: 0.42 },
+      { id: "pm", glyph: "产", col: th.agent[1], ang: 2.4, rx: R * 2.35, ry: R * 0.7, tilt: 0.3, speed: 0.34 },
+      { id: "writer", glyph: "写", col: th.agent[2], ang: 4.5, rx: R * 2.0, ry: R * 0.56, tilt: 0.85, speed: 0.5 },
+    ];
+    const drawn = [];
+    agents.forEach((a) => {
+      const ang = a.ang + t * a.speed;
+      let x = Math.cos(ang) * a.rx, z = Math.sin(ang) * a.ry;
+      // 倾斜
+      const y = z * Math.sin(a.tilt);
+      const zz = z * Math.cos(a.tilt);
+      const pr = project({ x, y, z: zz }, cx, cy, fov);
+      drawn.push({ a, pr, depth: (zz + R * 2) / (R * 4) });
+    });
+    drawn.sort((p, q) => q.depth - p.depth);
+    drawn.forEach(({ a, pr, depth }) => {
+      const near = 1 - Math.max(0, Math.min(1, depth));
+      // 连线到核心
+      const grd = ctx.createLinearGradient(pr.x, pr.y, cx, cy);
+      grd.addColorStop(0, hexA(a.col, 0.55 * (0.4 + near * 0.6)));
+      grd.addColorStop(1, hexA(a.col, 0.05));
+      ctx.beginPath();
+      ctx.moveTo(pr.x, pr.y);
+      ctx.lineTo(cx, cy);
+      ctx.strokeStyle = grd;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      // 线上流动的光点
+      const f = (t * 0.6 + a.ang) % 1;
+      ctx.beginPath();
+      ctx.arc(pr.x + (cx - pr.x) * f, pr.y + (cy - pr.y) * f, 1.8, 0, Math.PI * 2);
+      ctx.fillStyle = hexA(a.col, 0.9 * near);
+      ctx.fill();
+      // 节点
+      const rad = 11 * (0.72 + near * 0.38);
+      ctx.beginPath();
+      ctx.arc(pr.x, pr.y, rad + 5, 0, Math.PI * 2);
+      ctx.fillStyle = hexA(a.col, 0.12 + near * 0.1);
+      ctx.fill();
+      const ag = ctx.createRadialGradient(pr.x - rad * 0.35, pr.y - rad * 0.35, rad * 0.1, pr.x, pr.y, rad);
+      ag.addColorStop(0, hexA("#ffffff", 0.55));
+      ag.addColorStop(0.25, hexA(a.col, 0.95));
+      ag.addColorStop(1, hexA(a.col, 0.85));
+      ctx.beginPath();
+      ctx.arc(pr.x, pr.y, rad, 0, Math.PI * 2);
+      ctx.fillStyle = ag;
+      ctx.globalAlpha = 0.55 + near * 0.45;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.font = '700 ' + Math.round(rad * 0.95) + 'px "Noto Serif SC", "Songti SC", SimSun, serif';
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = "#fffdf8";
+      ctx.fillText(a.glyph, pr.x, pr.y + 0.5);
+    });
+
+    // 冲突时：两个说法节点对峙
+    if (st.open) {
+      const lx = cx - R * 1.62, rx2 = cx + R * 1.62, yy = cy;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.moveTo(lx, yy); ctx.lineTo(rx2, yy);
+      ctx.strokeStyle = hexA(th.amber, 0.75); ctx.lineWidth = 1.4; ctx.stroke();
+      ctx.setLineDash([]);
+      [[lx, "3000", "调研说法", 0], [rx2, "8000", "评审会说法", 1]].forEach(([x, val, who, i]) => {
+        const r = 16 + (i === 1 ? 1.5 * pulse : 0);
+        ctx.beginPath(); ctx.arc(x, yy, r, 0, Math.PI * 2);
+        ctx.fillStyle = hexA(th.amber, i === 0 ? 0.14 : 0.26);
+        ctx.fill();
+        ctx.strokeStyle = hexA(th.amber, 0.95); ctx.lineWidth = 1.6; ctx.stroke();
+        ctx.font = '700 12px "Noto Serif SC", "Songti SC", SimSun, serif';
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillStyle = i === 1 ? "#ffd894" : th.amber;
+        ctx.fillText(val, x, yy + 0.5);
+        ctx.font = '600 9px "Noto Sans SC", "PingFang SC", sans-serif';
+        ctx.fillStyle = th.muted;
+        ctx.fillText(who, x, yy + 28);
+      });
+      // 中间小闪电（折线，不用 emoji）
+      ctx.save();
+      ctx.strokeStyle = hexA(th.amber, 0.95);
+      ctx.lineWidth = 1.8; ctx.lineJoin = "round"; ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(cx + 2.5, cy - 9); ctx.lineTo(cx - 3.5, cy + 0.5); ctx.lineTo(cx + 1.5, cy + 0.5);
+      ctx.lineTo(cx - 2.5, cy + 9);
+      ctx.stroke();
+      ctx.restore();
+    } else if (st.resolved) {
+      // 已裁决：核心两侧标出胜者与旧说法
+      const yy = cy;
+      const lx = cx - R * 1.62, rx2 = cx + R * 1.62;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(lx, yy); ctx.lineTo(rx2, yy);
+      ctx.strokeStyle = hexA(th.core, 0.45); ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.setLineDash([]);
+      [[lx, "3000", "旧说法", true], [rx2, String(st.winner || "8000"), "采信", false]].forEach(([x, val, who, old]) => {
+        ctx.beginPath();
+        if (old) ctx.setLineDash([3, 3]);
+        ctx.arc(x, yy, 16, 0, Math.PI * 2);
+        ctx.fillStyle = old ? hexA(th.muted, 0.12) : hexA(th.core, 0.2); ctx.fill();
+        ctx.strokeStyle = old ? hexA(th.muted, 0.6) : hexA(th.core, 0.95); ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = '700 12px "Noto Serif SC", "Songti SC", SimSun, serif';
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillStyle = old ? th.muted : th.core;
+        ctx.fillText(val, x, yy + 0.5);
+        ctx.font = '600 9px "Noto Sans SC", "PingFang SC", sans-serif';
+        ctx.fillStyle = th.muted;
+        ctx.fillText(who, x, yy + 28);
+      });
+    }
+  }
+
+  function hexA(hex, a) {
+    const h = String(hex || "#000000").replace("#", "");
+    const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h, 16);
+    const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    return "rgba(" + r + "," + g + "," + b + "," + a + ")";
+  }
+
+  function syncScene() {
+    const d = state.data;
+    if (!d) return;
+    const conf = currentConflict();
+    scene3d.state = {
+      step: d.step,
+      open: !!(conf && !conf.resolved),
+      resolved: !!(conf && conf.resolved),
+      winner: conf && conf.resolved ? conf.resolved.winner : null,
+    };
+    const band = $("#core-band");
+    if (band) {
+      band.classList.toggle("is-conflict", scene3d.state.open);
+      band.classList.toggle("is-resolved", scene3d.state.resolved);
+    }
+    const pills = $("#cb-pills");
+    if (pills) {
+      const sm = d.summary;
+      pills.innerHTML =
+        '<span class="cb-pill"><b>' + sm.facts_count + "</b> 条共享事实</span>" +
+        '<span class="cb-pill"><b>' + (sm.preset_handoffs + sm.live_handoffs) + "</b> 份交接包</span>" +
+        '<span class="cb-pill"><b>' + (sm.preset_private + sm.live_private) + "</b> 条私有草稿</span>" +
+        (sm.open_conflicts ? '<span class="cb-pill is-amber"><b>' + sm.open_conflicts + "</b> 个待裁决冲突</span>" : "") +
+        (sm.resolved_conflicts ? '<span class="cb-pill is-moss"><b>' + sm.resolved_conflicts + "</b> 个已裁决</span>" : "");
+    }
+    drawScene();
+  }
+
+  /* 卡片 3D 倾斜（pointer 跟随，只作用于记忆网络三列与冲突说法卡） */
+  function bindTilt() {
+    const els = $$(".net-board .agent-node, .claim");
+    els.forEach((el) => {
+      if (el._tiltBound) return;
+      el._tiltBound = true;
+      el.addEventListener("pointermove", (ev) => {
+        if (scene3d.reduced) return;
+        const r = el.getBoundingClientRect();
+        const px = (ev.clientX - r.left) / r.width - 0.5;
+        const py = (ev.clientY - r.top) / r.height - 0.5;
+        el.style.transform = "perspective(900px) rotateY(" + (px * 5).toFixed(2) + "deg) rotateX(" + (-py * 4).toFixed(2) + "deg) translateY(-2px)";
+      });
+      el.addEventListener("pointerleave", () => { el.style.transform = ""; });
+    });
+  }
+
   /* ---------- 启动 ---------- */
+  initTheme();
+  initScene();
   refresh().then(() => { state.firstPaint = false; }).catch((e) => {
     $("#view").innerHTML = '<div class="empty-state"><div class="es-ico">!</div><h3>加载失败</h3><p>' + esc(e.message || "未知错误") + "</p></div>";
   });

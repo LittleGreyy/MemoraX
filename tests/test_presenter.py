@@ -204,6 +204,33 @@ class PresenterTest(unittest.TestCase):
         self.assertEqual(concl["preset-researcher-budget"]["status"], "valid")
         self.assertEqual(concl["live-pm-review-budget"]["status"], "invalid")
 
+    # ---- 时间轴（21 天回放数据） ----
+    def test_timeline_lists_preset_events_sorted(self):
+        s = self.svc.state()
+        tl = s["timeline"]
+        self.assertEqual(len(tl), 22)  # 16 事实 + 2 交接 + 4 私有
+        kinds = {k: sum(1 for x in tl if x["kind"] == k) for k in ("fact", "handoff", "private")}
+        self.assertEqual(kinds, {"fact": 16, "handoff": 2, "private": 4})
+        self.assertTrue(all(x["preset"] for x in tl))
+        times = [x["at"] for x in tl]
+        self.assertEqual(times, sorted(times))
+        # 现场推进后时间轴多出：2 条现场事实 + 1 份现场交接；冲突写入后 budget 也被标成现场（8000 这条说法）
+        self.svc.step_handoff()
+        self.svc.step_conflict()
+        s2 = self.svc.state()
+        self.assertEqual(len(s2["timeline"]), 22 + 3)
+        self.assertEqual(sum(1 for x in s2["timeline"] if not x["preset"]), 4)
+        self.assertTrue(any(x["kind"] == "fact" and x["fact_key"] == "budget" and not x["preset"]
+                            for x in s2["timeline"]))
+        self.svc.resolve({"winner_claim": "8000", "resolver": "pm", "reason": "评审会口径更新且来源明确"})
+        s3 = self.svc.state()
+        self.assertTrue(any(x["kind"] == "resolve" for x in s3["timeline"]))
+        self.svc.step_outcome()
+        s4 = self.svc.state()
+        self.assertTrue(any(x["kind"] == "fact" and x["fact_key"] == "budget_final" for x in s4["timeline"]))
+        times = [x["at"] for x in s4["timeline"]]
+        self.assertEqual(times, sorted(times))
+
     # ---- 持久化 / 重置 / 真实模式 ----
     def test_state_persists_across_reload(self):
         self._resolve("8000")

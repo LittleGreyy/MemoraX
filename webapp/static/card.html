@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MemoraX T7 · 一页纸记忆说明卡</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%231d3a32'/%3E%3Ccircle cx='16' cy='8' r='3' fill='%23e8d9b5'/%3E%3Ccircle cx='8' cy='23' r='3' fill='%23e8d9b5'/%3E%3Ccircle cx='24' cy='23' r='3' fill='%23e8d9b5'/%3E%3Cpath d='M16 11v10M9 22l7-6 7 6' stroke='%23e8d9b5' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
+  <style>
+    :root {
+      --paper: #fffdf8; --ink: #1c2621; --ink-2: #44504a; --ink-3: #66716b;
+      --line: #ddd4c2; --line-2: #c9bda7; --moss: #2f6a54; --moss-soft: #e3efe8;
+      --amber: #a24807; --amber-soft: #fdf0dd; --amber-line: #ecc58f;
+      --brick: #a23a2a; --brick-soft: #fbe9e4; --brick-line: #e7b3a7;
+      --researcher: #2f6a54; --pm: #2b5d86; --writer: #8a5a1c;
+      --serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+      --sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      --mono: "JetBrains Mono", "Cascadia Code", Consolas, "Courier New", monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body { background: #e9e4d8; color: var(--ink); font-family: var(--sans); font-size: 12px; line-height: 1.55; -webkit-font-smoothing: antialiased; }
+    .sheet {
+      width: 210mm; min-height: 297mm; margin: 18px auto; background: var(--paper);
+      box-shadow: 0 12px 40px -18px rgba(20, 30, 25, .45); padding: 14mm 14mm 12mm;
+      display: flex; flex-direction: column; gap: 11px; position: relative;
+    }
+    .sheet::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: linear-gradient(180deg, var(--moss), #c9a15a); }
+    header { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; border-bottom: 2px solid var(--ink); padding-bottom: 8px; }
+    .h-left .kicker { font-size: 9.5px; font-weight: 700; letter-spacing: .16em; color: var(--moss); }
+    h1 { font-family: var(--serif); font-size: 23px; margin: 2px 0 0; letter-spacing: .01em; line-height: 1.2; }
+    .h-sub { font-size: 11px; color: var(--ink-2); margin-top: 3px; }
+    .h-right { text-align: right; font-size: 10px; color: var(--ink-3); line-height: 1.6; white-space: nowrap; }
+    .h-right b { color: var(--ink); font-weight: 700; }
+    .tag-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 5px; justify-content: flex-end; }
+    .tag { display: inline-flex; align-items: center; font-size: 9.5px; font-weight: 700; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--line-2); background: #f4efe4; color: var(--ink-2); white-space: nowrap; }
+    .tag.moss { background: var(--moss-soft); border-color: #b9d6c7; color: var(--moss); }
+    .tag.amber { background: var(--amber-soft); border-color: var(--amber-line); color: var(--amber); }
+
+    .lead { font-size: 12px; color: var(--ink-2); background: #f8f4ea; border-left: 3px solid var(--moss); border-radius: 0 6px 6px 0; padding: 7px 10px; }
+    .lead b { color: var(--ink); }
+
+    .grid-2 { display: grid; grid-template-columns: 1.08fr .92fr; gap: 9px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .box { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px 8px; background: #fffefb; break-inside: avoid; }
+    .box h2 { font-family: var(--serif); font-size: 12.5px; margin: 0 0 5px; display: flex; align-items: center; gap: 5px; }
+    .box h2 .n { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 5px; background: var(--moss); color: #fff; font-family: var(--sans); font-size: 9.5px; font-weight: 700; flex: none; }
+    .box h2 small { font-weight: 400; color: var(--ink-3); font-size: 9.5px; margin-left: auto; font-family: var(--sans); }
+
+    table { width: 100%; border-collapse: collapse; font-size: 10.5px; }
+    th { text-align: left; font-weight: 700; color: var(--ink-3); font-size: 9.5px; letter-spacing: .04em; padding: 0 4px 3px 0; border-bottom: 1px solid var(--line); }
+    td { padding: 3px 4px 3px 0; vertical-align: top; border-bottom: 1px dashed var(--line); color: var(--ink-2); }
+    tr:last-child td { border-bottom: 0; }
+    td b { color: var(--ink); font-weight: 650; }
+    .mono { font-family: var(--mono); font-size: 9.5px; }
+    .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 4px; vertical-align: 1px; }
+    .r { color: var(--researcher); } .p { color: var(--pm); } .w { color: var(--writer); }
+    .bd-r { background: var(--researcher); } .bd-p { background: var(--pm); } .bd-w { background: var(--writer); }
+
+    .proto { display: flex; flex-direction: column; gap: 5px; }
+    .proto-item { display: flex; gap: 7px; font-size: 10.5px; color: var(--ink-2); }
+    .proto-item .pn { flex: none; width: 15px; height: 15px; border-radius: 50%; background: var(--moss-soft); color: var(--moss); font-size: 9px; font-weight: 700; display: grid; place-items: center; margin-top: 1px; }
+    .proto-item b { color: var(--ink); }
+
+    .flow { display: flex; align-items: stretch; gap: 0; margin-top: 2px; }
+    .flow-step { flex: 1; border: 1px solid var(--line); border-radius: 7px; padding: 5px 7px; background: #fffefb; min-width: 0; }
+    .flow-step .fs-k { font-size: 8.5px; font-weight: 700; letter-spacing: .08em; color: var(--ink-3); }
+    .flow-step .fs-t { font-size: 10.5px; font-weight: 700; line-height: 1.3; margin: 1px 0 1px; }
+    .flow-step .fs-d { font-size: 9.5px; color: var(--ink-3); line-height: 1.4; }
+    .flow-arrow { display: grid; place-items: center; padding: 0 3px; color: var(--line-2); font-size: 11px; flex: none; }
+    .flow-step.is-now { border-color: var(--moss); background: var(--moss-soft); }
+
+    .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; font-size: 10.5px; }
+    .kv dt { color: var(--ink-3); white-space: nowrap; }
+    .kv dd { margin: 0; color: var(--ink-2); }
+    .kv dd b { color: var(--ink); }
+
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+    .stat { border: 1px solid var(--line); border-radius: 7px; padding: 5px 7px; background: #fffefb; }
+    .stat .sk { font-size: 9px; color: var(--ink-3); }
+    .stat .sv { font-family: var(--serif); font-size: 17px; font-weight: 700; line-height: 1.2; }
+    .stat.warn { border-color: var(--amber-line); background: var(--amber-soft); }
+    .stat.warn .sv { color: var(--amber); }
+    .stat.good { border-color: #b9d6c7; background: var(--moss-soft); }
+    .stat.good .sv { color: var(--moss); }
+
+    .declare { border: 1px solid var(--amber-line); background: var(--amber-soft); border-radius: 8px; padding: 8px 10px; font-size: 10.5px; color: #5c3a0c; }
+    .declare b { color: #3f2706; }
+    .declare .sub { margin-top: 3px; font-size: 9.5px; color: #7a5316; }
+
+    footer { margin-top: 2px; border-top: 1px solid var(--line); padding-top: 6px; display: flex; justify-content: space-between; gap: 10px; font-size: 9.5px; color: var(--ink-3); }
+    footer b { color: var(--ink-2); }
+    .print-btn { position: fixed; right: 18px; top: 16px; z-index: 10; display: flex; gap: 8px; }
+    .print-btn button, .print-btn a {
+      font: inherit; font-size: 12.5px; font-weight: 600; padding: 8px 14px; border-radius: 9px; cursor: pointer;
+      border: 1px solid #1d4b3b; background: #2f6a54; color: #fff; text-decoration: none;
+    }
+    .print-btn a { background: #fffdf8; color: var(--ink); border-color: var(--line-2); }
+    @media print {
+      body { background: #fff; }
+      .sheet { margin: 0; box-shadow: none; width: auto; min-height: 0; padding: 9mm 10mm 7mm; }
+      .print-btn { display: none; }
+      @page { size: A4; margin: 0; }
+    }
+    @media (max-width: 760px) {
+      .sheet { width: auto; margin: 10px; padding: 18px 14px; }
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+      .print-btn { position: static; padding: 10px; justify-content: flex-end; }
+    }
+  </style>
+</head>
+<body>
+<div class="print-btn">
+  <a href="/">← 回演示页</a>
+  <button type="button" onclick="window.print()">打印 / 存为 PDF</button>
+</div>
+<div class="sheet" id="sheet">
+  <header>
+    <div class="h-left">
+      <div class="kicker">MEMORAX 记忆黑客松 · T7 · 一页纸记忆说明卡</div>
+      <h1>MemoraX · Agent 记忆网络</h1>
+      <div class="h-sub">三个 AI Agent 接力完成一个长期项目，靠记忆传递上下文，并现场演示一次记忆冲突的裁决</div>
+    </div>
+    <div class="h-right">
+      <div><b>场景</b> 校园二手书小程序从调研到立项</div>
+      <div><b>模式</b> <span id="h-mode">—</span></div>
+      <div><b>生成</b> <span id="h-time">—</span></div>
+    </div>
+  </header>
+
+  <div class="lead">
+    <b>一句话命题：</b>让多个 Agent 共享、继承与交接记忆，完成单个 Agent 做不到的长期协作。<b>拿掉 MemoraX，三个 Agent 各自失忆、接力断裂，作品不成立。</b>
+  </div>
+
+  <div class="grid-2">
+    <div class="box">
+      <h2><span class="n">1</span>多主体建模：四个域，谁写、谁读、谁继承 <small>多主体建模</small></h2>
+      <table>
+        <thead><tr><th style="width:76px">域</th><th>存什么</th><th style="width:96px">谁能读</th></tr></thead>
+        <tbody>
+          <tr><td><b>共享核心记忆</b></td><td>项目事实、决策、约束、未决问题（<span class="mono">user_id=t7-shared</span>）</td><td>所有 Agent</td></tr>
+          <tr><td><b>私有专项记忆</b></td><td>各自的过程草稿、原始材料（<span class="mono">user_id=t7-private-{agent}</span>）</td><td>仅自己</td></tr>
+          <tr><td><b>交接包</b></td><td>压缩后的结构化摘要（3–5 条核心记忆 + 7 个固定字段）</td><td>仅接手方</td></tr>
+          <tr><td><b>冲突账本</b></td><td>同一事实的两种说法、证据、裁决结果（<span class="mono">conflict_ledger.json</span>）</td><td>裁决者 / 呈现层</td></tr>
+        </tbody>
+      </table>
+      <div style="margin-top:6px">
+        <table>
+          <thead><tr><th style="width:76px">Agent</th><th>职责</th><th style="width:52px">写</th><th style="width:62px">读</th></tr></thead>
+          <tbody>
+            <tr><td><span class="dot bd-r"></span><b>调研</b></td><td>访谈同学，产出用户痛点、约束条件、未决问题</td><td>核心 · 私有</td><td>核心 · 收交接</td></tr>
+            <tr><td><span class="dot bd-p"></span><b>产品</b></td><td>接手调研结论，决定 MVP 范围、预算与排期；冲突裁决者</td><td>核心 · 私有</td><td>核心 · 收交接</td></tr>
+            <tr><td><span class="dot bd-w"></span><b>写作</b></td><td>接手产品决策，撰写立项书，每条结论标注出处</td><td>核心 · 私有</td><td>核心 · 收交接</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="box">
+      <h2><span class="n">2</span>三条协议 <small>协议层（1 号）</small></h2>
+      <div class="proto">
+        <div class="proto-item"><span class="pn">1</span><div><b>谁能写</b> — 任何 Agent 可提出记忆，但正式决策必须带理由和来源；私有草稿不能直接写进共享核心记忆。</div></div>
+        <div class="proto-item"><span class="pn">2</span><div><b>交接怎么压</b> — 只传 3–5 条核心记忆 + 结构化交接包（任务 / 已确认事实 / 关键决策及理由 / 未决问题 / 下一步 / 引用了哪几条记忆 / 不要重复做什么），不复制聊天记录原文。</div></div>
+        <div class="proto-item"><span class="pn">3</span><div><b>冲突怎么裁</b> — 同时保留两份说法和出处，交产品 Agent 或人裁决，结果写成新记录并标记 <span class="mono">supersedes</span>。</div></div>
+      </div>
+      <div style="margin-top:7px; border-top:1px dashed var(--line); padding-top:6px">
+        <table>
+          <thead><tr><th>技术约束（照 MemoraX API v0.1.0）</th><th style="width:128px">我们的做法</th></tr></thead>
+          <tbody>
+            <tr><td>写入异步 202，必须轮询到 <span class="mono">status=success</span></td><td>协议层写成功才返回</td></tr>
+            <tr><td>没有删除 / 更新 / 用户画像接口</td><td>软删除、裁决、权限都在协议层</td></tr>
+            <tr><td>检索过滤只支持 5 个字段，自定义字段应用层过滤</td><td>fact_key / domain 本地筛</td></tr>
+            <tr><td>时间一律转绝对时间入库</td><td>ISO 8601 + 13 位毫秒</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="box">
+    <h2><span class="n">3</span>演示路径：交接 → 冲突 → 裁决 → 结果变化 <small>现场走一遍</small></h2>
+    <div class="flow" id="flow"></div>
+  </div>
+
+  <div class="grid-2">
+    <div class="box">
+      <h2><span class="n">4</span>冲突裁决：预算 3000 还是 8000 <small id="c-state">—</small></h2>
+      <div class="grid-2" style="grid-template-columns:1fr 1fr; gap:7px" id="claims"></div>
+      <div id="verdict" style="margin-top:6px"></div>
+    </div>
+
+    <div class="box">
+      <h2><span class="n">5</span>当前账本快照 <small>只读视图</small></h2>
+      <div class="stats" id="stats"></div>
+      <dl class="kv" style="margin-top:6px">
+        <dt>共享核心</dt><dd><b id="k-facts">—</b> 条（预置 <span id="k-preset">—</span> · 现场 <span id="k-live">—</span>），容量上限 <span id="k-cap">—</span> 条</dd>
+        <dt>交接包</dt><dd>预置 <span id="k-hp">—</span> 份 · 现场 <span id="k-hl">—</span> 份</dd>
+        <dt>私有草稿</dt><dd>预置 <span id="k-pp">—</span> 条 · 现场 <span id="k-pl">—</span> 条（仅本人可读）</dd>
+        <dt>容量淘汰</dt><dd>超过上限淘汰最旧的（软删除，账本记 archived）；已遗忘 <b id="k-arch">—</b> 条</dd>
+      </dl>
+    </div>
+  </div>
+
+  <div class="declare">
+    <b>数据声明（红线）：</b>预置历史的 16 条共享事实、2 份交接包、4 条私有草稿来自 <span class="mono">scripts/seed_history.py</span> 的演示剧本，每条带 <span class="mono">origin=preset:demo-history-v1</span>，<b>不是真实调研，也不是真实用户反馈</b>；现场步骤（交接、评审会报出 8000 元、裁决、v2 定稿）走真实 MemoryStore 接口、不带 origin，页面上标「现场」。
+    <div class="sub" id="d-mode">—</div>
+  </div>
+
+  <footer>
+    <div><b>分工</b> 1 号 记忆协议层（四域 / 交接包 / 冲突账本 / 容量）· 2 号 Agent 编排层 · 3 号 呈现层（本页 + 记忆网络 / 冲突裁决 / 引用溯源）</div>
+    <div><b>仓库</b> github.com/LittleGreyy/MemoraX · <b>页面</b> 127.0.0.1:8765</div>
+  </footer>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  function esc(v) { return String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+  function pad(n) { return String(n).padStart(2, "0"); }
+  function fmt(iso) {
+    if (!iso) return "—";
+    var d = new Date(iso); if (isNaN(d.getTime())) return String(iso);
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+  function fill(state) {
+    var sm = state.summary || {};
+    var conf = (state.conflicts || {})[state.conflict_case.fact_key] || null;
+    var res = state.resolution || null;
+    var step = state.step || 0;
+    document.getElementById("h-mode").textContent = state.mode === "live" ? "真实服务 · MemoraxClient" : "离线演示 · FakeMemorax + 预置历史";
+    document.getElementById("h-time").textContent = fmt(state.generated_at);
+    document.getElementById("d-mode").textContent = state.mode === "live"
+      ? "当前运行模式：真实服务（app_id=" + (state.app_id || "") + "），写入与检索调用真实 MemoraX；真实模式不提供重置（MemoraX 没有删除接口）。"
+      : "当前运行模式：离线演示（1 号 FakeMemorax 假服务 + 独立账本 conflict_ledger.web.json），走真实 MemoryStore 代码路径，可重置。";
+
+    // 演示路径四步
+    var steps = [
+      { k: "STEP 1", t: "交接", d: "产品 → 写作：交接包（7 字段）+ 2 条现场事实", done: step >= 1 },
+      { k: "STEP 2", t: "冲突", d: "评审会报出 8000：1 号自动检出，两边并排", done: step >= 2 },
+      { k: "STEP 3", t: "裁决", d: "选边 + 理由 → 新记录 supersedes=budget", done: step >= 3 },
+      { k: "STEP 4", t: "结果变化", d: "检索只剩裁决记录 · 旧结论失效 · v2 定稿", done: step >= 4 }
+    ];
+    var flow = "";
+    steps.forEach(function (s, i) {
+      if (i) flow += '<div class="flow-arrow">→</div>';
+      flow += '<div class="flow-step' + (s.done ? " is-now" : "") + '"><div class="fs-k">' + s.k + (s.done ? " ✓" : "") + '</div><div class="fs-t">' + esc(s.t) + '</div><div class="fs-d">' + esc(s.d) + "</div></div>";
+    });
+    document.getElementById("flow").innerHTML = flow;
+
+    // 冲突双方
+    var cState = document.getElementById("c-state");
+    var claimsEl = document.getElementById("claims");
+    var verdictEl = document.getElementById("verdict");
+    if (conf && conf.claims && conf.claims.length >= 2) {
+      cState.textContent = conf.resolved ? "已裁决：采纳 " + conf.resolved.winner : "待裁决 · 两边说法都在账本里";
+      var winner = conf.resolved ? conf.resolved.winner_index : -1;
+      claimsEl.innerHTML = conf.claims.map(function (c, i) {
+        var st = conf.resolved ? (i === winner ? "采信" : "被取代") : "待裁决";
+        var cls = conf.resolved ? (i === winner ? "good" : "") : "warn";
+        return '<div class="stat ' + cls + '" style="padding:7px 9px"><div class="sk">' + esc((c.source || "未注明")) + " · " + esc(c.agent_id) + '</div><div class="sv" style="font-size:24px">' + esc(c.claim) + ' <span style="font-size:11px;font-family:var(--sans);font-weight:500">元</span></div><div class="sk">' + st + "</div></div>";
+      }).join("");
+      if (conf.resolved) {
+        verdictEl.innerHTML = '<div style="font-size:10.5px;color:var(--ink-2)"><b>裁决人</b> ' + esc(conf.resolved.resolver === "human" ? "人（现场评委 / 队长）" : conf.resolved.resolver === "pm" ? "产品 Agent" : conf.resolved.resolver) +
+          " · <b>理由</b> " + esc(conf.resolved.reason) + " · <b>新记录标记</b> <span class=\"mono\">supersedes=" + esc(conf.resolved.supersedes) + "</span></div>";
+      } else {
+        verdictEl.innerHTML = '<div style="font-size:10.5px;color:var(--ink-2)">两边都保留、不合并：裁决前同一问题检索会同时搜出两种说法；裁决后旧说法被 1 号账本过滤，只剩裁决记录。</div>';
+      }
+    } else {
+      cState.textContent = "尚未发生（预置历史里预算只有一个口径 3000 元）";
+      claimsEl.innerHTML = '<div class="stat"><div class="sk">调研阶段口径</div><div class="sv" style="font-size:24px">3000 <span style="font-size:11px;font-family:var(--sans);font-weight:500">元</span></div><div class="sk">学生会创业基金首期上限</div></div>' +
+        '<div class="stat" style="border-style:dashed;background:#faf7ef"><div class="sk">评审会口径</div><div class="sv" style="font-size:24px;color:var(--ink-3)">? <span style="font-size:11px;font-family:var(--sans);font-weight:500">元</span></div><div class="sk">等演示走到第 2 步</div></div>';
+      verdictEl.innerHTML = '<div style="font-size:10.5px;color:var(--ink-2)">在演示页点「开始：交接给写作 Agent」→「评审会报出新预算口径」，冲突会被 1 号协议层自动检出并登记进账本。</div>';
+    }
+
+    // 账本快照
+    var boxes = [
+      { k: "共享核心事实", v: sm.facts_count, c: "" },
+      { k: "未决冲突", v: sm.open_conflicts, c: sm.open_conflicts ? "warn" : "" },
+      { k: "已裁决冲突", v: sm.resolved_conflicts, c: sm.resolved_conflicts ? "good" : "" }
+    ];
+    document.getElementById("stats").innerHTML = boxes.map(function (b) {
+      return '<div class="stat ' + b.c + '"><div class="sk">' + b.k + '</div><div class="sv">' + b.v + "</div></div>";
+    }).join("");
+    document.getElementById("k-facts").textContent = sm.facts_count;
+    document.getElementById("k-preset").textContent = sm.preset_facts;
+    document.getElementById("k-live").textContent = sm.live_facts;
+    document.getElementById("k-cap").textContent = sm.capacity;
+    document.getElementById("k-hp").textContent = sm.preset_handoffs;
+    document.getElementById("k-hl").textContent = sm.live_handoffs;
+    document.getElementById("k-pp").textContent = sm.preset_private;
+    document.getElementById("k-pl").textContent = sm.live_private;
+    document.getElementById("k-arch").textContent = sm.archived_count;
+  }
+
+  fetch("/api/state").then(function (r) { return r.json(); }).then(fill).catch(function (e) {
+    document.getElementById("h-mode").textContent = "加载失败：" + (e && e.message || "未知错误");
+  });
+})();
+</script>
+</body>
+</html>

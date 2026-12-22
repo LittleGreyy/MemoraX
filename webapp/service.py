@@ -230,6 +230,7 @@ class PresenterService:
             "superseded": copy.deepcopy(self._live_state.get("superseded", {})),
             "resolution": copy.deepcopy(self._live_state.get("resolution")),
             "verification": self._verification(),
+            "timeline": self._timeline(facts, handoffs),
             "conflict_case": copy.deepcopy(self.contract.get("conflict_case") or {}),
             "permissions": {
                 "researcher": {"write": ["共享核心（自己的结论）", "私有草稿"], "read": ["共享核心（全部）", "发给自己的交接包"]},
@@ -258,6 +259,53 @@ class PresenterService:
         after = [h for h in self.search_preview(q)["hits"] if h.get("fact_key") == fk]
         return {"query": q, "fact_key": fk, "before": res.get("preview_before") or [],
                 "after": after, "after_now": after, "resolved": True}
+
+    def _timeline(self, facts, handoffs):
+        """按时间排的演示时间轴：预置历史的 16 条事实 / 2 份交接 / 4 条私有 + 现场事件。
+
+        每条 {at, kind: fact|handoff|private|resolve|outcome, agent_id, label, fact_key?, preset}
+        前端「时间轴」视图用它画 21 天回放。只读，不改任何账本。
+        """
+        items = []
+        for f in facts:
+            items.append({
+                "at": f.get("written_at") or "", "kind": "fact", "agent_id": f.get("agent_id"),
+                "fact_key": f.get("fact_key"), "label": f.get("claim") or "",
+                "preset": bool(f.get("preset")), "status": f.get("status"),
+            })
+        for h in handoffs:
+            items.append({
+                "at": h.get("at") or "", "kind": "handoff", "agent_id": h.get("from_agent"),
+                "to_agent": h.get("to_agent"), "label": (h.get("packet") or {}).get("task") or "交接包",
+                "preset": bool(h.get("preset")), "id": h.get("id"),
+            })
+        for aid, info in (self._private_for_timeline() or {}).items():
+            for it in info.get("items", []):
+                items.append({
+                    "at": it.get("written_at") or "", "kind": "private", "agent_id": aid,
+                    "label": it.get("text", "")[:28], "preset": bool(it.get("preset")),
+                })
+        res = self._live_state.get("resolution")
+        if res:
+            items.append({
+                "at": res.get("at") or "", "kind": "resolve", "agent_id": res.get("resolver"),
+                "label": "裁决 budget → " + str(res.get("winner_claim")), "preset": False,
+                "status": "resolved",
+            })
+        items.sort(key=lambda x: x.get("at") or "")
+        return items
+
+    def _private_for_timeline(self):
+        out = {}
+        for aid in self._all_agent_ids():
+            hits = self.store.search_private(aid, "草稿 备忘 提纲 记录", top_k=10)
+            own = [h for h in hits if self.store.can_read(aid, h)]
+            out[aid] = {"items": [
+                {"text": h.get("memory", ""), "written_at": (h.get("metadata") or {}).get("written_at") or h.get("created_at", ""),
+                 "preset": bool((h.get("metadata") or {}).get("origin"))}
+                for h in own
+            ]}
+        return out
 
     def _read_log(self):
         if not self.log_path or not os.path.exists(self.log_path):

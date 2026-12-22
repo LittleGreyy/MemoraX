@@ -1,0 +1,244 @@
+"""呈现层（3 号）后端测试：离线假服务 + 临时账本，不连真实 MemoraX。
+
+运行：python -m unittest tests.test_presenter -v
+覆盖：预置状态、步骤顺序、交接、冲突、裁决、结果变化、引用溯源、持久化、真实模式拒绝重置。
+"""
+
+import os
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from webapp.bootstrap import build_service  # noqa: E402
+from webapp.service import DemoError, PresenterService  # noqa: E402
+
+
+class PresenterTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.paths = dict(
+            live=False,
+            ledger_path=os.path.join(self.tmp, "ledger.json"),
+            snapshot_path=os.path.join(self.tmp, "state.json"),
+            log_path=os.path.join(self.tmp, "log.json"),
+        )
+        self.svc = build_service(**self.paths)
+
+    # ---- 初始状态（预置历史 16 + 2 + 4）----
+    def test_initial_state_is_seeded_preset(self):
+        s = self.svc.state()
+        self.assertEqual(s["step"], 0)
+        self.assertEqual(s["mode"], "offline")
+        self.assertEqual(s["summary"]["facts_count"], 16)
+        self.assertEqual(s["summary"]["preset_facts"], 16)
+        self.assertEqual(s["summary"]["live_facts"], 0)
+        self.assertEqual(s["summary"]["seeded_count"], 22)
+        self.assertEqual(s["summary"]["open_conflicts"], 0)
+        self.assertTrue(all(f["preset"] for f in s["facts"]))
+        self.assertEqual({h["id"] for h in s["handoffs"]}, {"handoff-researcher-pm", "handoff-pm-writer"})
+        self.assertTrue(all(h["preset"] and h["memory_id"] for h in s["handoffs"]))
+        self.assertEqual({k: v["count"] for k, v in s["private"].items()},
+                         {"researcher": 2, "pm": 1, "writer": 1})
+        self.assertEqual(len(s["conclusions"]), 6)
+        self.assertTrue(all(c["status"] == "valid" for c in s["conclusions"]))
+
+    def test_permissions_annotation(self):
+        s = self.svc.state()
+        for aid, info in s["private"].items():
+            for item in info["items"]:
+                self.assertEqual(item["readable_by"], [aid])
+        for h in s["handoffs"]:
+            self.assertEqual(h["readable_by"], [h["to_agent"]])
+        # 1 号 can_read 与呈现层标注一致
+        hits = self.svc.store.read_handoff("writer", top_k=3)
+        self.assertTrue(any("立项书" in h["memory"] for h in hits))
+        for h in hits:
+            self.assertTrue(self.svc.store.can_read("writer", h))
+            self.assertFalse(self.svc.store.can_read("researcher", h))
+
+    # ---- 步骤顺序 ----
+    def test_steps_must_run_in_order(self):
+        # 第 0 步直接点冲突 / 点结果变化（不按路径走）→ 409 out_of_order
+        with self.assertRaises(DemoError) as ctx:
+            self.svc.step_conflict()
+        self.assertEqual(ctx.exception.status, 409)
+        self.assertEqual(ctx.exception.extra["code"], "out_of_order")
+        with self.assertRaises(DemoError) as ctx:
+            self.svc.step_outcome()
+        self.assertEqual(ctx.exception.extra["code"], "out_of_order")
+        # 交接之后、冲突之前不能先裁决
+        self.svc.step_handoff()
+        with self.assertRaises(DemoError) as ctx:
+            self.svc.resolve({"winner_claim": "8000", "reason": "评审会拍板决定"})
+        self.assertEqual(ctx.exception.extra["code"], "out_of_order")
+
+    # ---- 第 1 步：交接 ----
+    def test_step_handoff_writes_packet_and_live_facts(self):
+        r = self.svc.step_handoff()
+        self.assertEqual(r["step"], 1)
+        s = self.svc.state()
+        self.assertEqual(s["summary"]["live_facts"], 2)
+        self.assertEqual(s["summary"]["live_handoffs"], 1)
+        self.assertEqual(s["summary"]["facts_count"], 18)
+        live_handoff = [h for h in s["handoffs"] if not h["preset"]]
+        self.assertEqual(len(live_handoff), 1)
+        self.assertEqual((live_handoff[0]["from_agent"], live_handoff[0]["to_agent"]), ("pm", "writer"))
+        self.assertTrue(live_handoff[0]["memory_id"])
+        # 写作 Agent 真的能从 1 号协议层读到新交接包，别的 Agent 读不到
+        hits = self.svc.store.read_handoff("writer", top_k=5)
+        self.assertTrue(any("撰写《校园二手书小程序立项书 v1》" in h["memory"] for h in hits))
+        self.assertFalse(any("撰写《校园二手书小程序立项书 v1》" in h["memory"]
+                             for h in self.svc.store.read_handoff("researcher", top_k=5)))
+        # 幂等：再点一次不重复写
+        again = self.svc.step_handoff()
+        self.assertTrue(again["already"])
+        self.assertEqual(self.svc.state()["summary"]["facts_count"], 18)
+        # 新结论都有效
+        live = [c for c in s["conclusions"] if not c["preset"]]
+        self.assertEqual({c["id"] for c in live}, {"live-writer-v1-budget", "live-writer-v1-scope"})
+        self.assertTrue(all(c["status"] == "valid" for c in live))
+
+    # ---- 第 2 步：冲突 ----
+    def test_step_conflict_detects_and_marks_stale_conclusions(self):
+        self.svc.step_handoff()
+        r = self.svc.step_conflict()
+        self.assertTrue(r["detected"])
+        self.assertEqual(sorted(r["claims"]), ["3000", "8000"])
+        s = self.svc.state()
+        self.assertEqual(s["summary"]["open_conflicts"], 1)
+        entry = s["conflicts"]["budget"]
+        self.assertEqual([c["claim"] for c in entry["claims"]], ["3000", "8000"])
+        self.assertTrue(all(c["source"] for c in entry["claims"]))
+        budget = next(f for f in s["facts"] if f["fact_key"] == "budget")
+        self.assertEqual(budget["status"], "conflict")
+        stale = {c["id"] for c in s["conclusions"] if c["status"] == "stale"}
+        self.assertEqual(stale, {"preset-researcher-budget", "live-writer-v1-budget", "live-pm-review-budget"})
+        # 冲突期间旧说法的记忆还在库里（1 号协议层不合并、不删除）
+        hits = self.svc.search_preview("小程序首期预算上限 3000")
+        self.assertTrue(any(h["claim"] == "3000" for h in hits["hits"]))
+
+    # ---- 第 3 步：裁决 ----
+    def test_resolve_validation(self):
+        self.svc.step_handoff()
+        self.svc.step_conflict()
+        for payload, code in [
+            ({"winner_claim": "8000"}, "reason_too_short"),
+            ({"reason": "评审会拍板决定的"}, "missing_winner"),
+            ({"winner_claim": "9999", "reason": "评审会拍板决定的"}, "bad_winner"),
+        ]:
+            with self.assertRaises(DemoError) as ctx:
+                self.svc.resolve(payload)
+            self.assertEqual(ctx.exception.extra["code"], code)
+            self.assertEqual(ctx.exception.status, 400)
+
+    def _resolve(self, winner="8000"):
+        self.svc.step_handoff()
+        self.svc.step_conflict()
+        return self.svc.resolve({
+            "winner_claim": winner, "resolver": "pm",
+            "reason": "评审会口径更新且来源明确，以评审会决议为准。" if winner == "8000"
+            else "追加预算未形成书面纪要，维持调研口径。",
+        })
+
+    def test_resolve_filters_search_and_writes_supersedes(self):
+        r = self._resolve("8000")
+        self.assertEqual(r["resolution"]["winner_claim"], "8000")
+        self.assertEqual(r["resolution"]["supersedes"], "budget")
+        s = self.svc.state()
+        self.assertEqual(s["summary"]["resolved_conflicts"], 1)
+        self.assertEqual(s["summary"]["open_conflicts"], 0)
+        budget = next(f for f in s["facts"] if f["fact_key"] == "budget")
+        self.assertEqual((budget["status"], budget["claim"]), ("resolved", "8000"))
+        # 检索验证：裁决后旧说法被账本屏蔽，只剩裁决记录
+        hits = self.svc.search_preview("小程序首期预算上限 3000")["hits"]
+        budget_hits = [h for h in hits if h["fact_key"] == "budget"]
+        self.assertTrue(budget_hits)
+        self.assertTrue(all(h["is_resolution"] for h in budget_hits))
+        self.assertTrue(all(h["claim"] == "8000" for h in budget_hits))
+        self.assertFalse(any("小程序首期预算上限 3000" in h["text"] for h in budget_hits))
+        # 幂等 / 防重复裁决
+        with self.assertRaises(DemoError) as ctx:
+            self.svc.resolve({"winner_claim": "8000", "reason": "再来一次裁决看看"})
+        self.assertEqual(ctx.exception.extra["code"], "already_resolved")
+
+    # ---- 第 4 步：结果变化（两个胜者分支）----
+    def test_outcome_when_8000_wins(self):
+        self._resolve("8000")
+        r = self.svc.step_outcome()
+        self.assertEqual((r["step"], r["winner"]), (4, "8000"))
+        s = self.svc.state()
+        self.assertEqual(s["summary"]["archived_count"], 1)
+        self.assertTrue(self.svc.store.is_archived("draft_budget"))
+        keys = {f["fact_key"]: f for f in s["facts"]}
+        self.assertNotIn("draft_budget", keys)
+        self.assertEqual(keys["budget_final"]["claim"], "8000 元（评审会口径）")
+        self.assertEqual(s["superseded"], {"live-writer-v1-budget": "live-writer-v2-budget"})
+        concl = {c["id"]: c for c in s["conclusions"]}
+        self.assertEqual(concl["live-writer-v1-budget"]["status"], "invalid")
+        self.assertEqual(concl["live-writer-v1-budget"]["superseded_by"], "live-writer-v2-budget")
+        self.assertEqual(concl["live-writer-v2-budget"]["status"], "valid")
+        self.assertEqual(concl["live-writer-v2-review"]["status"], "valid")
+        self.assertEqual(concl["preset-researcher-budget"]["status"], "invalid")
+        # 引用溯源：v2 定稿指向裁决记录 + budget_final
+        self.assertEqual(concl["live-writer-v2-budget"]["cites"], ["budget", "budget_final"])
+        hits = self.svc.search_preview("预算")["hits"]
+        fks = [h["fact_key"] for h in hits]
+        self.assertIn("budget_final", fks)
+        self.assertNotIn("draft_budget", fks)
+
+    def test_outcome_when_3000_wins(self):
+        self._resolve("3000")
+        r = self.svc.step_outcome()
+        self.assertEqual(r["winner"], "3000")
+        s = self.svc.state()
+        keys = {f["fact_key"]: f for f in s["facts"]}
+        self.assertEqual(keys["budget_final"]["claim"], "3000 元（调研口径，裁决维持）")
+        self.assertEqual(keys["budget"]["claim"], "3000")
+        self.assertEqual(s["superseded"], {})
+        concl = {c["id"]: c for c in s["conclusions"]}
+        self.assertEqual(concl["live-writer-v2-budget"]["status"], "valid")
+        self.assertEqual(concl["live-writer-v1-budget"]["status"], "valid")  # 胜者与 v1 一致
+        self.assertEqual(concl["preset-researcher-budget"]["status"], "valid")
+        self.assertEqual(concl["live-pm-review-budget"]["status"], "invalid")
+
+    # ---- 持久化 / 重置 / 真实模式 ----
+    def test_state_persists_across_reload(self):
+        self._resolve("8000")
+        self.svc.step_outcome()
+        reloaded = build_service(**self.paths)
+        s = reloaded.state()
+        self.assertEqual(s["step"], 4)
+        self.assertTrue(s["finished"])
+        self.assertEqual(s["resolution"]["winner_claim"], "8000")
+        self.assertEqual(s["summary"]["resolved_conflicts"], 1)
+
+    def test_reset_restores_preset_state(self):
+        self._resolve("8000")
+        self.svc.step_outcome()
+        r = self.svc.reset()
+        self.assertTrue(r["ok"])
+        s = self.svc.state()
+        self.assertEqual(s["step"], 0)
+        self.assertEqual(s["summary"]["facts_count"], 16)
+        self.assertEqual(s["summary"]["open_conflicts"], 0)
+        self.assertEqual(s["summary"]["resolved_conflicts"], 0)
+        self.assertEqual(s["conflicts"], {})
+        self.assertEqual(len(s["conclusions"]), 6)
+        self.assertEqual(len(s["handoffs"]), 2)
+        # 重置后还能再演一遍
+        self.assertEqual(self.svc.step_handoff()["step"], 1)
+
+    def test_live_mode_refuses_reset(self):
+        svc = PresenterService(self.svc.store, live=True,
+                               state_path=os.path.join(self.tmp, "live_state.json"))
+        with self.assertRaises(DemoError) as ctx:
+            svc.reset()
+        self.assertEqual(ctx.exception.status, 409)
+        self.assertEqual(ctx.exception.extra["code"], "reset_forbidden")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,261 @@
+{
+  "contract_version": "1.0",
+  "declared": "本文件是 3 号呈现层与 2 号编排层之间的输出契约样例：现场剧本里的交接包、结论、旁证均为演示用预置剧本，不代表真实调研或真实用户反馈；预置历史 21 天的数据见 scripts/seed_history.py（origin=preset:demo-history-v1）。现场步骤写入 MemoraX 时不带 origin，作为「现场产生」展示。",
+  "agents": {
+    "researcher": {
+      "name": "调研 Agent",
+      "role": "访谈同学，产出用户痛点、约束条件、未决问题",
+      "session": "seed-s1-research",
+      "glyph": "研"
+    },
+    "pm": {
+      "name": "产品 Agent",
+      "role": "接手调研结论，决定 MVP 范围、预算与排期；冲突裁决者",
+      "session": "live-review",
+      "glyph": "产"
+    },
+    "writer": {
+      "name": "写作 Agent",
+      "role": "接手产品决策，撰写立项书，每条结论标注出处",
+      "session": "live-writer",
+      "glyph": "写"
+    }
+  },
+  "conflict_case": {
+    "fact_key": "budget",
+    "evidence": {
+      "3000": [
+        "调研访谈记录：学生会创业基金首期上限 3000 元",
+        "交接包 researcher → pm 已确认事实第 3 条"
+      ],
+      "8000": [
+        "产品评审会现场口述：学生会追加 3000 + 赞助 2000",
+        "尚未写入书面纪要，需裁决确认"
+      ]
+    },
+    "default_resolver": "pm",
+    "resolver_options": [
+      {"id": "pm", "name": "产品 Agent（裁决者）"},
+      {"id": "human", "name": "人（现场评委 / 队长）"}
+    ],
+    "reason_hint": {
+      "8000": "评审会口径更新且来源明确（学生会追加 + 赞助），调研阶段 3000 元为旧上限，以评审会决议为准。",
+      "3000": "评审会追加预算未形成书面纪要，证据不足；维持调研阶段有出处的 3000 元上限。"
+    }
+  },
+  "preset_conclusions": [
+    {
+      "id": "preset-researcher-users",
+      "agent_id": "researcher",
+      "text": "目标用户是本校大二、大三学生，年均教材支出约 600 元。",
+      "cites": ["users"],
+      "assumes": {"users": "本校大二大三学生"},
+      "step": 0,
+      "preset": true
+    },
+    {
+      "id": "preset-researcher-pain",
+      "agent_id": "researcher",
+      "text": "用户痛点：新书贵，二手书交易靠微信群，信息乱、约见面难。",
+      "cites": ["pain_point"],
+      "assumes": {"pain_point": "新书贵且二手交易信息乱"},
+      "step": 0,
+      "preset": true
+    },
+    {
+      "id": "preset-researcher-budget",
+      "agent_id": "researcher",
+      "text": "首期预算上限 3000 元，来自学生会创业基金；校内年流通规模约 20 万元。",
+      "cites": ["budget", "market_size"],
+      "assumes": {"budget": "3000"},
+      "step": 0,
+      "preset": true
+    },
+    {
+      "id": "preset-pm-mvp",
+      "agent_id": "pm",
+      "text": "MVP 只做开学季教材专区：发布二手书、按书名或课程搜索、站内私信、线下自提。",
+      "cites": ["mvp_scope"],
+      "assumes": {},
+      "step": 0,
+      "preset": true
+    },
+    {
+      "id": "preset-pm-scope",
+      "agent_id": "pm",
+      "text": "首版不做在线支付、物流配送和多校区；4 周排期，首版不抽成。",
+      "cites": ["out_of_scope", "schedule", "revenue_model"],
+      "assumes": {},
+      "step": 0,
+      "preset": true
+    },
+    {
+      "id": "preset-writer-risks",
+      "agent_id": "writer",
+      "text": "主要风险是开学季流量集中与冷启动书源不足，对策是先收 50 本学长书做种子库存。",
+      "cites": ["risks", "milestone"],
+      "assumes": {},
+      "step": 0,
+      "preset": true
+    }
+  ],
+  "live": {
+    "step1_handoff": {
+      "packet": {
+        "task": "接手产品决策，撰写《校园二手书小程序立项书 v1》",
+        "confirmed_facts": [
+          "MVP 只做开学季教材专区：发布、搜索、站内私信、线下自提",
+          "4 周排期：2 周开发、1 周内测、1 周上线；首版不抽成，靠学生会补贴",
+          "首期预算上限 3000 元（调研阶段口径，等待评审会确认）"
+        ],
+        "key_decisions": [
+          "立项书第 3 章先写风险与对策（理由：冷启动书源是评审最关注的失败点）",
+          "每条结论都要标注出处记忆，不写无出处的判断"
+        ],
+        "open_questions": [
+          "预算口径是否维持 3000 元？评审会后可能调整",
+          "种子库存 50 本书从哪来？"
+        ],
+        "next_steps": [
+          "2 天内交立项书 v1 初稿",
+          "把裁决记录写进预算章节并标注出处"
+        ],
+        "cited_memory_ids": ["mvp_scope", "schedule", "revenue_model", "budget", "risks"],
+        "dont_repeat": "不要重新讨论 MVP 范围；不要推翻已定的技术选型"
+      },
+      "facts": [
+        {
+          "fact_key": "draft_budget",
+          "claim": "立项书 v1 按 3000 元撰写",
+          "source": "立项书 v1 草稿",
+          "agent_id": "writer",
+          "session_id": "live-writer",
+          "content": "立项书 v1 草稿：首期预算按调研阶段口径 3000 元撰写（等待评审会确认）。"
+        },
+        {
+          "fact_key": "doc_progress",
+          "claim": "立项书 v1 初稿完成",
+          "source": "写作进度记录",
+          "agent_id": "writer",
+          "session_id": "live-writer",
+          "content": "写作进度：立项书 v1 初稿完成，2 条结论均已标注出处记忆。"
+        }
+      ],
+      "conclusions": [
+        {
+          "id": "live-writer-v1-budget",
+          "agent_id": "writer",
+          "text": "立项书 v1：首期预算 3000 元，4 周完成开发上线，首版不抽成。",
+          "cites": ["budget", "schedule", "revenue_model"],
+          "assumes": {"budget": "3000"},
+          "step": 1,
+          "preset": false
+        },
+        {
+          "id": "live-writer-v1-scope",
+          "agent_id": "writer",
+          "text": "立项书 v1：MVP 范围为开学季教材专区，技术选型微信小程序加云开发。",
+          "cites": ["mvp_scope", "platform"],
+          "assumes": {},
+          "step": 1,
+          "preset": false
+        }
+      ]
+    },
+    "step2_conflict": {
+      "fact": {
+        "fact_key": "budget",
+        "claim": "8000",
+        "source": "产品评审会纪要",
+        "agent_id": "pm",
+        "session_id": "live-review",
+        "content": "产品评审会拍板：首期预算调整为 8000 元（学生会追加 3000 + 赞助 2000），取代调研阶段的 3000 元上限。"
+      },
+      "conclusion": {
+        "id": "live-pm-review-budget",
+        "agent_id": "pm",
+        "text": "评审会口径：首期预算建议调整为 8000 元（学生会追加 3000 + 赞助 2000）。",
+        "cites": ["budget"],
+        "assumes": {"budget": "8000"},
+        "step": 2,
+        "preset": false
+      }
+    },
+    "step4_outcome": {
+      "winner_8000": {
+        "forget": [
+          {"fact_key": "draft_budget", "reason": "立项书 v1 草稿已被 v2 定稿取代（软删除，检索时过滤）"}
+        ],
+        "facts": [
+          {
+            "fact_key": "budget_final",
+            "claim": "8000 元（评审会口径）",
+            "source": "裁决后立项书更新",
+            "agent_id": "writer",
+            "session_id": "live-writer",
+            "content": "最终预算口径：8000 元（评审会决议，含学生会追加 3000 + 赞助 2000）；3000 元为调研阶段旧上限，已被裁决取代。"
+          }
+        ],
+        "supersede": {
+          "live-writer-v1-budget": "live-writer-v2-budget"
+        },
+        "conclusions": [
+          {
+            "id": "live-writer-v2-budget",
+            "agent_id": "writer",
+            "text": "立项书 v2 定稿：首期预算 8000 元，以评审会决议为准（取代 v1 的 3000 元口径）。",
+            "cites": ["budget", "budget_final"],
+            "assumes": {"budget": "8000", "budget_final": "8000 元（评审会口径）"},
+            "step": 4,
+            "preset": false
+          },
+          {
+            "id": "live-writer-v2-review",
+            "agent_id": "writer",
+            "text": "复核：MVP 范围、排期与首版不抽成三项结论未受预算裁决影响，维持不变。",
+            "cites": ["mvp_scope", "schedule", "revenue_model"],
+            "assumes": {},
+            "step": 4,
+            "preset": false
+          }
+        ]
+      },
+      "winner_3000": {
+        "forget": [
+          {"fact_key": "draft_budget", "reason": "立项书 v1 草稿已被 v2 定稿取代（软删除，检索时过滤）"}
+        ],
+        "facts": [
+          {
+            "fact_key": "budget_final",
+            "claim": "3000 元（调研口径，裁决维持）",
+            "source": "裁决后立项书更新",
+            "agent_id": "writer",
+            "session_id": "live-writer",
+            "content": "最终预算口径：3000 元（裁决维持调研阶段上限，评审会追加预算未获采纳）。"
+          }
+        ],
+        "supersede": {},
+        "conclusions": [
+          {
+            "id": "live-writer-v2-budget",
+            "agent_id": "writer",
+            "text": "立项书 v2 定稿：首期预算维持 3000 元，评审会追加预算未获采纳，裁决理由已入档。",
+            "cites": ["budget", "budget_final"],
+            "assumes": {"budget": "3000", "budget_final": "3000 元（调研口径，裁决维持）"},
+            "step": 4,
+            "preset": false
+          },
+          {
+            "id": "live-writer-v2-review",
+            "agent_id": "writer",
+            "text": "复核：MVP 范围、排期与首版不抽成三项结论未受预算裁决影响，维持不变。",
+            "cites": ["mvp_scope", "schedule", "revenue_model"],
+            "assumes": {},
+            "step": 4,
+            "preset": false
+          }
+        ]
+      }
+    }
+  }
+}

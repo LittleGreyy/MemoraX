@@ -1,0 +1,624 @@
+"""3 号 · 呈现层后端：只读地消费 1 号 MemoryStore 的视图，把「谁写 / 谁读 / 谁继承 / 冲突」摆给人看。
+
+边界（分工.md）：
+- 不改 1 号的数据结构：本模块不写 conflict_ledger.json 的字段，只调 MemoryStore 的公开接口
+  （list_facts / ledger_snapshot / read_handoff / search_private / can_read / recall /
+  write_core / write_handoff / write_private / resolve_conflict / forget / search_core）。
+- 冲突检测与裁决逻辑归 1 号：这里只调 store.write_core(..., check_conflict=True) 让 1 号
+  自动登记冲突，再调 store.resolve_conflict(...) 裁决；本模块只负责「怎么画出来」和现场剧本。
+- 演示数据（webapp/demo_contract.json）全部是预置剧本，接口返回里带 declared 声明；现场步骤
+  写入 MemoraX 时不带 origin，在 facts 里 preset=False，与预置历史（origin=preset:...）区分。
+
+离线模式（默认）：没有 .env / MEMORAX_API_KEY 时，用 1 号的 FakeMemorax 假服务 + 独立账本
+（conflict_ledger.web.json），并模拟 seed_history 的 16 + 2 + 4 条预置历史，页面完整可演示。
+真实模式：--live 时用真实 MemoraxClient + 仓库根目录账本，reset 被拒绝（MemoraX 没有删除接口）。
+"""
+
+import copy
+import json
+import os
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from src.memory_store import MemoryStore
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_CONTRACT = Path(__file__).with_name("demo_contract.json")
+DEFAULT_LEDGER_OFFLINE = ROOT / "conflict_ledger.web.json"
+DEFAULT_SNAPSHOT = ROOT / "conflict_ledger.web.snapshot.json"
+STEP_LOG = ROOT / "webapp_demo_log.json"
+
+SEED_NAME = "demo-history-v1"
+PRESET_ORIGIN = "preset:demo-history-v1"
+
+# 页面上的演示路径：交接 → 冲突 → 裁决 → 结果变化
+STEPS = (
+    {"id": 0, "key": "preset", "title": "预置历史", "sub": "21 天 · 3 个 Agent"},
+    {"id": 1, "key": "handoff", "title": "交接", "sub": "产品 → 写作，压缩摘要"},
+    {"id": 2, "key": "conflict", "title": "冲突", "sub": "预算 3000 / 8000 并排"},
+    {"id": 3, "key": "resolve", "title": "裁决", "sub": "选边 + 理由，写回记忆"},
+    {"id": 4, "key": "outcome", "title": "结果变化", "sub": "检索·结论·引用换口径"},
+)
+
+# 呈现层自己的现场状态（不是 1 号账本的字段，单独存一个文件，不改 conflict_ledger.json）
+_EMPTY_LIVE = {
+    "step": 0,
+    "handoffs": [],       # [{id, from, to, at, cites:[fact_key], origin:"live", preset:false}]
+    "live_facts": [],     # [{fact_key, agent_id, origin:"live", at}]
+    "forgotten": [],      # [{fact_key, reason, at}]
+    "conclusions": [],    # 2 号输出契约：{id, agent_id, text, cites, assumes, step, preset}
+    "superseded": {},     # old_conclusion_id -> new_conclusion_id
+    "resolution": None,   # {fact_key, winner_index, winner_claim, winner_agent_id, winner_source, resolver, reason, at}
+}
+
+
+def _now_iso():
+    return datetime.now(timezone.utc).isoformat()
+
+
+class DemoError(Exception):
+    """业务错误，带 HTTP 状态码。"""
+
+    def __init__(self, message, status=400, extra=None):
+        super().__init__(message)
+        self.status = status
+        self.extra = extra or {}
+
+
+class PresenterService:
+    def __init__(self, store, *, contract=None, contract_path=None, state_path=None,
+                 live=False, log_path=None):
+        self.store = store
+        self.live = live
+        self.state_path = str(state_path) if state_path else None
+        self.log_path = str(log_path) if log_path else None
+        if contract is not None:
+            self.contract = contract
+        else:
+            with open(contract_path or DEFAULT_CONTRACT, encoding="utf-8") as f:
+                self.contract = json.load(f)
+        self._lock = threading.RLock()
+        self._live_state = self._load_state()
+        self._cached_sig = None
+        self._cached_facts = []
+
+    # ---------- 状态存取 ----------
+    def _load_state(self):
+        if self.state_path and os.path.exists(self.state_path):
+            try:
+                with open(self.state_path, encoding="utf-8") as f:
+                    data = json.load(f)
+                state = copy.deepcopy(_EMPTY_LIVE)
+                if isinstance(data, dict):
+                    state.update(data)
+                return state
+            except (OSError, ValueError):
+                pass
+        return copy.deepcopy(_EMPTY_LIVE)
+
+    def _save_state(self):
+        if not self.state_path:
+            return
+        with open(self.state_path, "w", encoding="utf-8") as f:
+            json.dump(self._live_state, f, ensure_ascii=False, indent=2)
+
+    def _log_event(self, event, **detail):
+        if not self.log_path:
+            return
+        record = {"at": _now_iso(), "event": event}
+        record.update(detail)
+        try:
+            events = []
+            if os.path.exists(self.log_path):
+                with open(self.log_path, encoding="utf-8") as f:
+                    events = json.load(f)
+            events.append(record)
+            with open(self.log_path, "w", encoding="utf-8") as f:
+                json.dump(events, f, ensure_ascii=False, indent=2)
+        except (OSError, ValueError):
+            pass
+
+    # ---------- 对外：只读状态 ----------
+    def state(self):
+        """整页状态。前端每次操作后拿它重画，避免前后端各算一套。"""
+        with self._lock:
+            return self._build_state()
+
+    def _build_state(self):
+        store = self.store
+        snap = store.ledger_snapshot()
+        facts = copy.deepcopy(store.list_facts())
+        agent_ids = self._all_agent_ids()
+
+        # 私有计数：每个 Agent 只给自己看，这里只给数量不给内容
+        private = {}
+        for aid in agent_ids:
+            hits = store.search_private(aid, "草稿 备忘 提纲 记录", top_k=10)
+            own = [h for h in hits if store.can_read(aid, h)]
+            private[aid] = {
+                "count": len(own),
+                "items": [
+                    {
+                        "id": h.get("id"),
+                        "text": h.get("memory", ""),
+                        "written_at": (h.get("metadata") or {}).get("written_at")
+                        or h.get("created_at", ""),
+                        "origin": (h.get("metadata") or {}).get("origin"),
+                        "preset": bool((h.get("metadata") or {}).get("origin")),
+                        "readable_by": [aid],
+                    }
+                    for h in own
+                ],
+            }
+
+        # 交接包：账本视图没有「列表」接口，用 16 条核心事实里的关键词 + 预置清单兜底读取
+        # （预置的 2 份交接包一定在库里；1 号 ledger_snapshot 不暴露交接包列表，这里按接手方逐一读）
+        handoffs = []
+        live_handoffs = self._live_state.get("handoffs", [])
+        for h in live_handoffs:
+            hits = store.read_handoff(h["to"], top_k=5)
+            # read_handoff 已按 written_at 倒序；现场交接包是最新写入的，取第一条匹配 from 的即可
+            picked = next((hit for hit in hits if self._handoff_from(hit) == h["from"]), None)
+            if picked is None and hits:
+                picked = hits[0]
+            handoffs.append({
+                "id": h["id"], "from_agent": h["from"], "to_agent": h["to"],
+                "at": h["at"], "cites": list(h.get("cites", [])),
+                "origin": "live", "preset": False,
+                "memory_id": (picked or {}).get("id"),
+                "packet": None,
+                "readable_by": [h["to"]],
+                "text": (picked or {}).get("memory", ""),
+            })
+        # 预置交接包（seed_history 的 2 份）
+        for item in self._preset_handoff_index():
+            hits = store.read_handoff(item["to_agent"], top_k=5)
+            picked = None
+            for hit in hits:
+                if item["from_agent"] in str(hit.get("memory", "")) and item["to_agent"] in str(hit.get("memory", "")):
+                    meta = store._metadata(hit)
+                    if meta.get("origin") == PRESET_ORIGIN or meta.get("from_agent") == item["from_agent"]:
+                        picked = hit
+                        break
+            if picked is None:
+                continue
+            meta = store._metadata(picked)
+            handoffs.append({
+                "id": item["id"], "from_agent": item["from_agent"], "to_agent": item["to_agent"],
+                "at": meta.get("written_at") or picked.get("created_at", ""),
+                "cites": item["cites"], "origin": PRESET_ORIGIN, "preset": True,
+                "memory_id": picked.get("id"),
+                "packet": item["packet"],
+                "readable_by": [item["to_agent"]],
+                "text": picked.get("memory", ""),
+            })
+
+        agent_activity = self._agent_activity(facts, private, handoffs)
+
+        summary = dict(snap.get("summary") or {})
+        summary.update({
+            "live_facts": sum(1 for f in facts if not f.get("preset")),
+            "preset_facts": sum(1 for f in facts if f.get("preset")),
+            "live_handoffs": sum(1 for h in handoffs if not h.get("preset")),
+            "preset_handoffs": sum(1 for h in handoffs if h.get("preset")),
+            "live_private": sum(1 for a in private.values() for i in a["items"] if not i["preset"]),
+            "preset_private": sum(1 for a in private.values() for i in a["items"] if i["preset"]),
+            "forgotten_live": len(self._live_state.get("forgotten", [])),
+        })
+
+        conclusions = self._conclusions(facts)
+
+        return {
+            "mode": "live" if self.live else "offline",
+            "app_id": getattr(store, "app_id", None),
+            "declared": self.contract.get("declared", ""),
+            "agents": self.contract.get("agents", {}),
+            "steps": [dict(s) for s in STEPS],
+            "step": int(self._live_state.get("step", 0)),
+            "finished": bool(self._live_state.get("resolution")),
+            "summary": summary,
+            "facts": facts,
+            "private": private,
+            "handoffs": handoffs,
+            "conflicts": copy.deepcopy(snap.get("conflicts") or {}),
+            "archived": copy.deepcopy(snap.get("archived") or {}),
+            "seeded": copy.deepcopy(snap.get("seeded") or {}),
+            "conclusions": conclusions,
+            "superseded": copy.deepcopy(self._live_state.get("superseded", {})),
+            "resolution": copy.deepcopy(self._live_state.get("resolution")),
+            "verification": self._verification(),
+            "conflict_case": copy.deepcopy(self.contract.get("conflict_case") or {}),
+            "permissions": {
+                "researcher": {"write": ["共享核心（自己的结论）", "私有草稿"], "read": ["共享核心（全部）", "发给自己的交接包"]},
+                "pm": {"write": ["共享核心（产品决策 / 裁决记录）", "私有草稿"], "read": ["共享核心（全部）", "发给自己的交接包"]},
+                "writer": {"write": ["共享核心（立项书结论）", "私有草稿"], "read": ["共享核心（全部）", "发给自己的交接包"]},
+            },
+            "agent_activity": agent_activity,
+            "live_log": self._read_log(),
+            "generated_at": _now_iso(),
+        }
+
+    def _verification(self):
+        """结局验证：同一检索问题在裁决前后的命中对比（裁决前记的快照 + 当前实时检索）。"""
+        res = self._live_state.get("resolution")
+        if not res:
+            return None
+        fk = res.get("fact_key")
+        q = res.get("verify_query") or self._verify_query(fk)
+        after = [h for h in self.search_preview(q)["hits"] if h.get("fact_key") == fk]
+        return {"query": q, "fact_key": fk, "before": res.get("preview_before") or [],
+                "after": after, "after_now": after, "resolved": True}
+
+    def _read_log(self):
+        if not self.log_path or not os.path.exists(self.log_path):
+            return []
+        try:
+            with open(self.log_path, encoding="utf-8") as f:
+                return json.load(f)[-30:]
+        except (OSError, ValueError):
+            return []
+
+    def _all_agent_ids(self):
+        ids = list(self.contract.get("agents", {}).keys())
+        for aid in getattr(self.store, "AGENTS", ("researcher", "pm", "writer")):
+            if aid not in ids:
+                ids.append(aid)
+        return ids
+
+    def _handoff_from(self, hit):
+        meta = self.store._metadata(hit)
+        if meta.get("from_agent"):
+            return meta["from_agent"]
+        text = str(hit.get("memory") or "")
+        first = text.splitlines()[0] if text else ""
+        if first.startswith("【交接】") and "→" in first:
+            return first.replace("【交接】", "").split("→")[0].strip()
+        return None
+
+    @staticmethod
+    def _preset_handoff_index():
+        """预置交接包的清单（与 scripts/seed_history.py 的 HANDOFFS 对应；只读引用，不改 1 号数据）。"""
+        return [
+            {
+                "id": "handoff-researcher-pm", "from_agent": "researcher", "to_agent": "pm",
+                "cites": ["users", "pain_point", "budget", "competitor"],
+                "packet": {
+                    "task": "把调研结论交给产品，确定 MVP 范围、预算与排期",
+                    "confirmed_facts": [
+                        "目标用户：本校大二、大三学生，年均教材支出约 600 元",
+                        "用户痛点：新书贵，二手书交易靠微信群，信息乱、约见面难",
+                        "首期预算上限 3000 元（学生会创业基金）",
+                    ],
+                    "key_decisions": ["先做教材这一刚需品类，不做全品类二手（理由：品类越散越难冷启动）"],
+                    "open_questions": ["预算 3000 元够不够同时做开发与推广？", "首版要不要在线支付？"],
+                    "next_steps": ["产品在 3 天内给出 MVP 范围", "确认排期与成功指标"],
+                    "dont_repeat": "不要重新做用户访谈；不要重复验证「新书贵」这个结论",
+                },
+            },
+            {
+                "id": "handoff-pm-writer", "from_agent": "pm", "to_agent": "writer",
+                "cites": ["mvp_scope", "out_of_scope", "schedule", "revenue_model", "platform"],
+                "packet": {
+                    "task": "根据产品决策撰写立项书，每条结论标注来源",
+                    "confirmed_facts": [
+                        "MVP 只做开学季教材专区：发布、搜索、站内私信、线下自提",
+                        "首版不做在线支付、物流配送、多校区",
+                        "4 周排期：2 周开发、1 周内测、1 周上线",
+                    ],
+                    "key_decisions": [
+                        "首版不抽成，靠学生会补贴（理由：用户规模比收入更优先）",
+                        "技术选型微信小程序加云开发（理由：开发量最小）",
+                    ],
+                    "open_questions": ["立项书里预算写 3000 还是按新口径调整？", "种子库存 50 本书从哪来？"],
+                    "next_steps": ["3 天内交立项书初稿", "把风险与对策写进第 3 章"],
+                    "dont_repeat": "不要重新讨论 MVP 范围；不要推翻已定的技术选型",
+                },
+            },
+        ]
+
+    def _agent_activity(self, facts, private, handoffs):
+        out = {}
+        for aid in self._all_agent_ids():
+            written = [f for f in facts if f.get("agent_id") == aid]
+            out[aid] = {
+                "written_facts": len(written),
+                "written_preset": sum(1 for f in written if f.get("preset")),
+                "written_live": sum(1 for f in written if not f.get("preset")),
+                "private_count": private.get(aid, {}).get("count", 0),
+                "handoffs_sent": sum(1 for h in handoffs if h["from_agent"] == aid),
+                "handoffs_received": sum(1 for h in handoffs if h["to_agent"] == aid),
+            }
+        return out
+
+    # ---------- 结论（2 号输出契约）----------
+    def _all_conclusions(self):
+        items = [c for c in self.contract.get("preset_conclusions", []) if c.get("step", 0) <= int(self._live_state.get("step", 0))]
+        items += copy.deepcopy(self._live_state.get("conclusions", []))
+        # 去重（同一 id 只留一份，后加的覆盖先前的）
+        by_id = {}
+        for c in items:
+            by_id[c["id"]] = c
+        return list(by_id.values())
+
+    def _conclusions(self, facts):
+        facts_by_key = {f["fact_key"]: f for f in facts}
+        conflicts = self.store.ledger_snapshot().get("conflicts", {})
+        out = []
+        for c in self._all_conclusions():
+            assumes = c.get("assumes") or {}
+            status, notes = "valid", []
+            for fk, expected in assumes.items():
+                fact = facts_by_key.get(fk)
+                if fact is None:
+                    status = "invalid"
+                    notes.append(f"引用的记忆 {fk} 当前不可见（已遗忘或未写入）")
+                    continue
+                entry = conflicts.get(fk) or {}
+                if entry.get("resolved"):
+                    winner = entry["resolved"].get("winner")
+                    if self._same_claim(winner, expected):
+                        notes.append(f"{fk} 已被裁决为「{winner}」，与结论一致")
+                    else:
+                        status = "invalid"
+                        notes.append(f"{fk} 已被裁决为「{winner}」，结论依据的「{expected}」被取代")
+                elif fact.get("status") == "conflict":
+                    if status != "invalid":
+                        status = "stale"
+                    claims = [x.get("claim") for x in fact.get("claims", [])]
+                    notes.append(f"{fk} 正在冲突中（{' / '.join(str(x) for x in claims)}），结论需复核")
+                else:
+                    if not self._same_claim(fact.get("claim"), expected):
+                        status = "invalid"
+                        notes.append(f"{fk} 当前口径为「{fact.get('claim')}」，与结论依据的「{expected}」不一致")
+            out.append({
+                "id": c["id"], "agent_id": c["agent_id"], "text": c["text"],
+                "cites": list(c.get("cites", [])), "assumes": assumes,
+                "step": c.get("step", 0), "preset": bool(c.get("preset")),
+                "status": status, "notes": notes,
+                "superseded_by": self._live_state.get("superseded", {}).get(c["id"]),
+            })
+        return out
+
+    @staticmethod
+    def _same_claim(a, b):
+        def norm(x):
+            return "".join(str(x).split()).lower().replace("（", "(").replace("）", ")")
+        return norm(a) == norm(b) or norm(a).startswith(norm(b)) or norm(b).startswith(norm(a))
+
+    # ---------- 错误 ----------
+    def _err(self, code, message, status=400, hint=None):
+        """抛出业务错误（带 code / hint，HTTP 层转成 JSON）。"""
+        raise DemoError(message, status=status, extra={"code": code, "hint": hint})
+
+    # ---------- 现场步骤：交接 ----------
+    def step_handoff(self):
+        with self._lock:
+            step = int(self._live_state.get("step", 0))
+            if step >= 1:
+                return {"ok": True, "already": True, "step": step}
+            if step < 0:
+                self._err("out_of_order", "演示路径要从第 0 步顺序推进", 409)
+            cfg = self.contract["live"]["step1_handoff"]
+            store = self.store
+            # 1 号协议层：交接包写入 + 等 MemoraX 写成功（写入类接口内部已轮询到 success）
+            store.write_handoff(from_agent="pm", to_agent="writer", session_id="live-handoff",
+                                packet=cfg["packet"])
+            for f in cfg["facts"]:
+                store.write_core(f["content"], agent_id=f["agent_id"], session_id=f["session_id"],
+                                 fact_key=f["fact_key"], source=f["source"], claim=f["claim"],
+                                 check_conflict=False)
+            now = _now_iso()
+            self._live_state["handoffs"].append({
+                "id": "live-handoff-pm-writer", "from": "pm", "to": "writer", "at": now,
+                "cites": list(cfg["packet"]["cited_memory_ids"]),
+            })
+            for f in cfg["facts"]:
+                self._live_state["live_facts"].append({
+                    "fact_key": f["fact_key"], "agent_id": f["agent_id"], "at": now,
+                })
+            for c in cfg["conclusions"]:
+                c = copy.deepcopy(c)
+                c["at"] = now
+                self._live_state["conclusions"].append(c)
+            self._live_state["step"] = 1
+            self._save_state()
+            self._log_event("handoff", from_agent="pm", to_agent="writer",
+                            fact_keys=[f["fact_key"] for f in cfg["facts"]])
+            return {"ok": True, "already": False, "step": 1}
+
+    # ---------- 现场步骤：冲突 ----------
+    def step_conflict(self):
+        with self._lock:
+            step = int(self._live_state.get("step", 0))
+            if step >= 2:
+                return {"ok": True, "already": True, "step": step}
+            if step < 1:
+                self._err("out_of_order", "请先完成上一步「交接」", 409,
+                          "评审会要在写作 Agent 接手之后才报出新口径")
+            cfg = self.contract["live"]["step2_conflict"]
+            f = cfg["fact"]
+            store = self.store
+            # 1 号协议层：带 fact_key 写入 → 自动查同 key 其它说法 → 登记进冲突账本
+            store.write_core(f["content"], agent_id=f["agent_id"], session_id=f["session_id"],
+                             fact_key=f["fact_key"], source=f["source"], claim=f["claim"],
+                             check_conflict=True)
+            conflict = store.last_conflict
+            now = _now_iso()
+            self._live_state["live_facts"].append({
+                "fact_key": f["fact_key"], "agent_id": f["agent_id"], "at": now,
+            })
+            c = copy.deepcopy(cfg["conclusion"])
+            c["at"] = now
+            self._live_state["conclusions"].append(c)
+            self._live_state["step"] = 2
+            self._save_state()
+            self._log_event("conflict", fact_key=f["fact_key"], claim=f["claim"],
+                            claims=[x.get("claim") for x in (conflict or {}).get("claims", [])])
+            return {
+                "ok": True, "already": False, "step": 2,
+                "detected": conflict is not None,
+                "claims": [x.get("claim") for x in (conflict or {}).get("claims", [])],
+            }
+
+    # ---------- 现场步骤：裁决 ----------
+    def resolve(self, payload):
+        with self._lock:
+            step = int(self._live_state.get("step", 0))
+            if step >= 3:
+                self._err("already_resolved", "这次冲突已经裁决过了", 409,
+                          "要重演请点「重置演示」")
+            if step < 2:
+                self._err("out_of_order", "还没有待裁决的冲突", 409,
+                          "先完成第 2 步「评审会报出新口径」")
+            case = self.contract["conflict_case"]
+            fact_key = payload.get("fact_key") or case["fact_key"]
+            if fact_key != case["fact_key"]:
+                self._err("bad_fact_key", f"本页只演示 {case['fact_key']} 的冲突", 400)
+            entry = self.store.get_conflict(fact_key)
+            if not entry or len(entry.get("claims", [])) < 2:
+                self._err("no_conflict", "账本里没有挂起的冲突", 409)
+            if entry.get("resolved"):
+                self._err("already_resolved", "账本里这条冲突已经裁决过了", 409)
+            claims = entry["claims"]
+            winner_claim = payload.get("winner_claim")
+            if winner_claim is None:
+                self._err("missing_winner", "缺少 winner_claim（采信哪条说法）", 400)
+            idx = next((i for i, c in enumerate(claims)
+                        if self._same_claim(c.get("claim"), winner_claim)), None)
+            if idx is None:
+                self._err("bad_winner", f"账本里没有说法「{winner_claim}」", 400)
+            reason = str(payload.get("reason") or "").strip()
+            if len(reason) < 4:
+                self._err("reason_too_short", "请写下裁决理由（至少 4 个字）", 400,
+                          "裁决必须带理由，否则无法审计")
+            resolver = str(payload.get("resolver") or case.get("default_resolver") or "pm").strip()[:40]
+            winner = claims[idx]
+            # 裁决前先记一份检索快照：同一问题裁决后只剩裁决记录（呈现层的「结果变化」证据）
+            verify_query = self._verify_query(fact_key)
+            before = [h for h in self.search_preview(verify_query)["hits"]
+                      if h.get("fact_key") == fact_key]
+            # 1 号协议层：把结果写成新记录（supersedes=fact_key），等写入成功再返回
+            resolved = self.store.resolve_conflict(
+                fact_key=fact_key, winner_index=idx, resolver=resolver, reason=reason,
+                session_id="live-review",
+            )
+            after = [h for h in self.search_preview(verify_query)["hits"]
+                     if h.get("fact_key") == fact_key]
+            now = _now_iso()
+            self._live_state["resolution"] = {
+                "fact_key": fact_key, "winner_index": idx,
+                "winner_claim": winner.get("claim"),
+                "winner_agent_id": winner.get("agent_id"),
+                "winner_source": winner.get("source"),
+                "resolver": resolver, "reason": reason, "at": now,
+                "supersedes": fact_key,
+                "resolution_task_id": (resolved.get("resolved") or {}).get("resolution_task_id"),
+                "verify_query": verify_query,
+                "preview_before": before, "preview_after": after,
+            }
+            self._live_state["step"] = 3
+            self._save_state()
+            self._log_event("resolve", fact_key=fact_key, winner=winner.get("claim"),
+                            resolver=resolver, reason=reason)
+            return {"ok": True, "step": 3, "resolution": copy.deepcopy(self._live_state["resolution"])}
+
+    # ---------- 现场步骤：结果变化 ----------
+    def step_outcome(self):
+        with self._lock:
+            step = int(self._live_state.get("step", 0))
+            if step >= 4:
+                return {"ok": True, "already": True, "step": step}
+            if step < 3:
+                self._err("out_of_order", "请先裁决", 409, "先完成第 3 步「裁决」")
+            resolution = self._live_state.get("resolution") or {}
+            winner = str(resolution.get("winner_claim") or "")
+            key = "winner_8000" if self._same_claim(winner, "8000") else "winner_3000"
+            cfg = self.contract["live"]["step4_outcome"][key]
+            store = self.store
+            now = _now_iso()
+            for f in cfg.get("forget", []):
+                store.forget(f["fact_key"], reason=f["reason"])
+                self._live_state["forgotten"].append({"fact_key": f["fact_key"], "reason": f["reason"], "at": now})
+            for f in cfg["facts"]:
+                store.write_core(f["content"], agent_id=f.get("agent_id", "writer"),
+                                 session_id=f.get("session_id", "live-writer"),
+                                 fact_key=f["fact_key"], source=f["source"], claim=f["claim"],
+                                 check_conflict=False)
+                self._live_state["live_facts"].append({
+                    "fact_key": f["fact_key"], "agent_id": f.get("agent_id", "writer"), "at": now,
+                })
+            for old_id, new_id in (cfg.get("supersede") or {}).items():
+                self._live_state["superseded"][old_id] = new_id
+            for c in cfg["conclusions"]:
+                c = copy.deepcopy(c)
+                c["at"] = now
+                self._live_state["conclusions"].append(c)
+            self._live_state["step"] = 4
+            self._save_state()
+            self._log_event("outcome", winner=winner, new_facts=[f["fact_key"] for f in cfg["facts"]])
+            return {"ok": True, "already": False, "step": 4, "winner": winner}
+
+    @staticmethod
+    def _verify_query(fact_key):
+        """裁决前后用来验证的固定检索问题（呈现层文案，不是 1 号的数据结构）。"""
+        return {"budget": "预算 8000 3000"}.get(fact_key, fact_key)
+
+    # ---------- 检索验证（呈现层只读调用 search_core，看 1 号账本过滤是否生效）----------
+    def search_preview(self, query, top_k=8):
+        with self._lock:
+            q = str(query or "").strip()
+            if not q:
+                return {"query": "", "hits": [], "count": 0}
+            hits = self.store.search_core(q, top_k=max(1, min(int(top_k), 20)))
+            out = []
+            for h in hits:
+                meta = self.store._metadata(h)
+                out.append({
+                    "id": h.get("id"),
+                    "fact_key": meta.get("fact_key"),
+                    "claim": meta.get("claim"),
+                    "agent_id": h.get("agent_id"),
+                    "source": meta.get("source"),
+                    "written_at": meta.get("written_at") or h.get("created_at"),
+                    "origin": meta.get("origin"),
+                    "preset": bool(meta.get("origin")),
+                    "is_resolution": bool(meta.get("resolution")),
+                    "text": h.get("memory", ""),
+                    "score": h.get("score"),
+                })
+            return {"query": q, "hits": out, "count": len(out)}
+
+    # ---------- 重置（只允许离线模式：MemoraX 没有删除接口，真服务数据删不掉）----------
+    def reset(self):
+        """离线模式彻底重来：删掉临时账本 + 快照 + 日志，按预置历史重新灌一份，回到第 0 步。
+
+        真实模式拒绝（MemoraX 没有删除接口，已写入的记忆删不掉）。
+        """
+        if self.live:
+            self._err("reset_forbidden", "真实模式不能重置：MemoraX 没有删除接口，已写入的记忆删不掉",
+                      409, "要重演请换一个 app_id / 换一个账本，或改用离线演示模式")
+        if hasattr(self.store, "ledger_path") and os.path.exists(self.store.ledger_path):
+            try:
+                os.remove(self.store.ledger_path)
+            except OSError:
+                pass
+        for p in (self.state_path, self.log_path):
+            if p and os.path.exists(p):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+        # 重建离线假服务并重新灌预置历史
+        from src.fake_memorax import FakeMemorax
+        from scripts import seed_history
+        fresh = MemoryStore(client=FakeMemorax(), ledger_path=self.store.ledger_path,
+                            app_id=getattr(self.store, "app_id", "t7-agent-memory"))
+        seed_history.seed(fresh, seed_history.SEED_NAME,
+                          now=datetime.now(timezone.utc) - timedelta(days=1), log=lambda *_: None)
+        self.store = fresh
+        self._live_state = copy.deepcopy(_EMPTY_LIVE)
+        self._save_state()
+        self._log_event("reset")
+        return {"ok": True, "step": 0}

@@ -83,21 +83,39 @@ src/
 ├── memory_store.py     记忆协议层：四个域 / 交接包 / 冲突账本 / 容量淘汰 / 预置声明（1 号）
 └── fake_memorax.py     离线假服务：按文档 v0.1.0 建模，只给测试和 --dry-run 用
 tests/
-└── test_memory_layer.py  离线测试：假服务按文档建模，不烧配额
+├── test_memory_layer.py  离线测试：假服务按文档建模，不烧配额（29 个）
+└── test_presenter.py     呈现层后端测试：预置状态 / 步骤顺序 / 裁决 / 结果变化 / 重置（12 个）
 scripts/
 ├── seed_history.py     预置历史种子：调研→产品→写作 21 天 16 条事实 + 2 份交接 + 4 条私有（全为预置剧本数据）
 └── smoke_test.py       全链路冒烟：写入→检索→冲突→裁决→遗忘→容量→预置→重载
+webapp/                 3 号呈现层：记忆网络 + 冲突裁决 + 引用溯源（零依赖，离线可跑）
+├── server.py           HTTP 服务（标准库 ThreadingHTTPServer）
+├── service.py          PresenterService：只读消费 MemoryStore 视图 + 现场 4 步剧本
+├── bootstrap.py        离线（FakeMemorax + 预置历史）/ 真实（MemoraxClient）两种装配
+├── demo_contract.json  2 号 → 3 号输出契约样例（预置剧本，页面「数据声明」如实标注）
+├── static/             index.html / styles.css / app.js（原生 JS，无构建）
+└── README.md           3 号交付说明：启动、演示路径、API、契约、声明
 .env.example             环境变量样例（复制为 .env 填 Key）
 ```
 
 常用命令（都不需要 Key）：
 
 ```bash
-python -m unittest tests.test_memory_layer -v   # 单元测试（29 个）
+python -m unittest tests.test_memory_layer -v   # 记忆层单元测试（29 个）
+python -m unittest tests.test_presenter -v      # 呈现层后端测试（12 个）
 python scripts/smoke_test.py --dry-run          # 全链路冒烟，假服务 + 临时账本
 python scripts/seed_history.py --list           # 看预置历史清单（不写）
 python scripts/seed_history.py --dry-run        # 假服务走一遍灌入，临时账本
+python webapp/server.py --offline --port 8765   # 3 号呈现层：离线演示（假服务 + 预置历史），开 http://127.0.0.1:8765/
 ```
+
+### 呈现层（3 号）：让记忆被看见
+
+`python webapp/server.py --offline` 起来后打开 `http://127.0.0.1:8765/`，一条演示路径走完
+**交接 → 冲突 → 裁决 → 结果变化**：三列 Agent 记忆网络（谁写 / 谁读 / 谁继承，可按视角切换）、
+预算 3000 vs 8000 并排 + 证据 + 现场裁决、裁决前后同一问题的检索对比、每条结论可展开出处链。
+详见 [webapp/README.md](webapp/README.md)。离线模式下用 1 号 `FakeMemorax` 假服务 + 独立账本
+`conflict_ledger.web.json`，不碰演示数据；有 `.env` 时可 `--live` 走真实服务（不提供重置）。
 
 拿到 Key、在 `.env` 填好 `MEMORAX_API_KEY` 之后：
 

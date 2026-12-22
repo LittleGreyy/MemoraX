@@ -422,8 +422,8 @@ p { margin: 0; }
 }
 .conflict-banner.is-resolved { border-color: #a9cbb9; background: linear-gradient(135deg, #e9f3ed, #e1efe7); }
 .conflict-banner h2 { font-family: var(--serif); font-size: 19px; display: flex; align-items: center; gap: 8px; }
-.conflict-banner p { font-size: 13px; color: var(--ink-2); margin-top: 2px; max-width: 700px; line-height: 1.6; }
-.conflict-banner .cm { font-family: var(--mono); font-size: 13px; padding: 1px 6px; border-radius: 5px; background: rgba(255,255,255,.6); border: 1px solid rgba(0,0,0,.08); }
+.conflict-banner p { font-size: 12.5px; color: var(--ink-2); margin-top: 2px; max-width: 640px; line-height: 1.55; }
+.conflict-banner .cm { font-family: var(--mono); font-size: 12px; padding: 1px 6px; border-radius: 5px; background: rgba(255,255,255,.7); border: 1px solid rgba(0,0,0,.07); font-weight: 600; }
 
 .claim-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 36px; align-items: stretch; }
 .claim {
@@ -1269,3 +1269,25 @@ button:focus-visible, .tab:focus-visible, .step:focus-visible, .fact-chip:focus-
 
 /* 小字号 pill：字重 700，抵消 11.5px 的可读性损失 */
 .pill { font-weight: 700; letter-spacing: .01em; }
+
+/* 冲突页主行动按钮：更醒目 */
+.judge .btn-primary.btn-lg { padding: 11px 22px; letter-spacing: .01em; box-shadow: 0 8px 22px -10px rgba(29, 58, 50, .75), inset 0 1px 0 rgba(255, 255, 255, .12); }
+
+/* 冲突横幅内层间距：图标 + 标题对齐 */
+.conflict-banner h2 { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.conflict-banner h2 .cm { margin: 0 2px; }
+
+/* 检索验证标题与问题 chip 同行时对齐 */
+.verify-head h3 { align-items: center; flex-wrap: wrap; }
+
+.hero-actions .btn-ghost { border: 1px solid var(--line-2); background: rgba(255, 253, 248, .6); }
+.hero-actions .btn-ghost:hover { border-color: var(--forest-2); background: #fff; }
+
+/* 数据声明弹窗：说明块左侧色条区分「预置 / 现场 / 模式 / 边界」 */
+.modal .note { border-left: 3px solid var(--line-2); padding: 10px 12px 10px 11px; }
+.modal .note:nth-of-type(1) { border-left-color: #c9a15a; }
+.modal .note:nth-of-type(2) { border-left-color: var(--moss); }
+.modal .note:nth-of-type(3) { border-left-color: var(--sky); }
+.modal .note:nth-of-type(4) { border-left-color: var(--plum); }
+.modal .note b { display: inline-block; margin-bottom: 2px; }
+.modal .modal-actions .btn { min-width: 96px; }

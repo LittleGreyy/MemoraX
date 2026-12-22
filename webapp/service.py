@@ -241,9 +241,16 @@ class PresenterService:
         }
 
     def _verification(self):
-        """结局验证：同一检索问题在裁决前后的命中对比（裁决前记的快照 + 当前实时检索）。"""
+        """检索验证：裁决前先给「当前命中」（两种说法都在）；裁决后给前后对比（只剩裁决记录）。"""
         res = self._live_state.get("resolution")
         if not res:
+            # 还没裁决：如果冲突正挂着，就把「现在检索能同时搜到两种说法」摆出来
+            entry = self.store.get_conflict(self.contract["conflict_case"]["fact_key"])
+            if entry and len(entry.get("claims", [])) >= 2 and not entry.get("resolved"):
+                fk = self.contract["conflict_case"]["fact_key"]
+                q = self._verify_query(fk)
+                hits = [h for h in self.search_preview(q)["hits"] if h.get("fact_key") == fk]
+                return {"query": q, "fact_key": fk, "open": True, "before": hits, "after": []}
             return None
         fk = res.get("fact_key")
         q = res.get("verify_query") or self._verify_query(fk)
@@ -319,13 +326,28 @@ class PresenterService:
         ]
 
     def _agent_activity(self, facts, private, handoffs):
+        """每个 Agent 写了多少条核心事实（与记忆网络的分列口径一致：冲突中的事实按说法归各自提出者）。"""
         out = {}
         for aid in self._all_agent_ids():
-            written = [f for f in facts if f.get("agent_id") == aid]
+            written_preset = written_live = 0
+            for f in facts:
+                if f.get("status") == "conflict" and f.get("claims"):
+                    for c in f["claims"]:
+                        if c.get("agent_id") != aid:
+                            continue
+                        if str(c.get("source") or "").startswith("预置"):
+                            written_preset += 1
+                        else:
+                            written_live += 1
+                elif f.get("agent_id") == aid:
+                    if f.get("preset"):
+                        written_preset += 1
+                    else:
+                        written_live += 1
             out[aid] = {
-                "written_facts": len(written),
-                "written_preset": sum(1 for f in written if f.get("preset")),
-                "written_live": sum(1 for f in written if not f.get("preset")),
+                "written_facts": written_preset + written_live,
+                "written_preset": written_preset,
+                "written_live": written_live,
                 "private_count": private.get(aid, {}).get("count", 0),
                 "handoffs_sent": sum(1 for h in handoffs if h["from_agent"] == aid),
                 "handoffs_received": sum(1 for h in handoffs if h["to_agent"] == aid),

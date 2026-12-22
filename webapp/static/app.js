@@ -111,7 +111,8 @@
     state.data = data;
     if (opts.reset) {
       state.seenFacts.clear(); state.seenHandoffs.clear(); state.seenConclusions.clear();
-      state.focusFact = null; state.focusConclusion = null; state.drawer = null;
+      state.focusFact = null; state.focusConclusion = null;
+      closeDrawer(); closeModal();
       state.viewpoint = "all"; state.view = "network";
       state.judge = { winner: null, resolver: null, reason: "", error: "" };
       state.search = { query: "", loading: false, result: null, error: "" };
@@ -237,9 +238,10 @@
       act = '<button class="btn btn-secondary btn-lg" data-act="reset" type="button">↺ 重置演示，再演一遍</button>';
       hint = "离线模式下重置会删临时账本、按预置历史重灌";
     }
-    // 自动演示按钮：第 0 步是「自动演示」，其它步骤隐藏（避免两个主按钮打架）
-    if (s === 0 && !state.auto) {
-      act += '<button class="btn btn-secondary btn-lg" data-act="auto" type="button">▶ 自动演示剩余步骤</button>';
+    // 自动演示按钮：第 0 步写「自动演示剩余步骤」，第 1~3 步给一个小的「自动走完」次按钮
+    if (!state.auto) {
+      if (s === 0) act += '<button class="btn btn-secondary btn-lg" data-act="auto" type="button">▶ 自动演示剩余步骤</button>';
+      else if (s >= 1 && s <= 3) act += '<button class="btn btn-ghost" data-act="auto" type="button" title="从当前步骤一路跑到结果变化">▶ 自动走完</button>';
     }
     desc.querySelectorAll ? null : null;
     // 上面 desc 里手动 esc 了 winner；其余字段来自固定文案
@@ -307,8 +309,21 @@
     const d = state.data;
     const map = { researcher: [], pm: [], writer: [] };
     (d.facts || []).forEach((f) => {
-      if (!map[f.agent_id]) map[f.agent_id] = [];
-      map[f.agent_id].push(f);
+      if (f.status === "conflict" && f.claims && f.claims.length >= 2) {
+        // 冲突中的事实：账本里两边说法都在，按各自提出者分列（researcher 的 3000 回调研列，pm 的 8000 留产品列）
+        f.claims.forEach((c) => {
+          const aid = c.agent_id || f.agent_id;
+          if (!map[aid]) map[aid] = [];
+          map[aid].push(Object.assign({}, f, {
+            claim: c.claim, agent_id: aid, source: c.source,
+            written_at: c.at || f.written_at,
+            _conflictClaim: true,
+          }));
+        });
+      } else {
+        if (!map[f.agent_id]) map[f.agent_id] = [];
+        map[f.agent_id].push(f);
+      }
     });
     return map;
   }
@@ -342,7 +357,7 @@
         '<div class="viewpoint-bar"><b>' + esc(meta.name) + " 的视角</b>" +
         '<span>共享核心记忆：所有 Agent 都能读（亮着）；私有专项记忆：只有本人能读（别人那栏会标「仅本人」）；交接包：只有接手方能读。</span></div>';
     } else {
-      vpBar = '<div class="viewpoint-bar"><b>全局视角</b><span>三列各是一个 Agent 写下的核心事实（按作者分列）；卡片下方的弧线是交接包流向（圆点 = 发出方与接手方），点弧线上的标签能打开交接包。切换视角，看每个 Agent 能读到什么。</span></div>';
+      vpBar = '<div class="viewpoint-bar"><b>全局视角</b><span>三列各是一个 Agent 写下的核心事实（按作者分列；冲突时两边说法各归各列，中间用琥珀色虚线标「冲突」）；卡片下方的弧线是交接包流向（圆点 = 发出方与接手方），点标签能打开交接包。切换视角，看每个 Agent 能读到什么。</span></div>';
     }
 
     const cards = AGENT_ORDER.map((aid) => {
@@ -350,6 +365,8 @@
       const act = (d.agent_activity && d.agent_activity[aid]) || {};
       const priv = (d.private && d.private[aid]) || { count: 0, items: [] };
       const items = (byAgent[aid] || []).slice().sort((a, b) => String(a.written_at).localeCompare(String(b.written_at)));
+      const presetN = items.filter((x) => x.preset).length;
+      const liveN = items.length - presetN;
       const isVp = vp === aid;
       const isOtherVp = vp !== "all" && vp !== aid;
       const chips = items.map((f) => {
@@ -379,10 +396,10 @@
             '<div class="agent-role">' + esc(meta.role) + "</div></div>" +
           "</div>" +
           '<div class="agent-stats">' +
-            '<span class="stat-chip">核心 ' + (items.length) + "（预置 " + (act.written_preset || 0) + " · 现场 " + (act.written_live || 0) + "）</span>" +
+            '<span class="stat-chip">核心 ' + (items.length) + "（预置 " + presetN + " · 现场 " + liveN + "）</span>" +
             '<span class="stat-chip">发交接 ' + (act.handoffs_sent || 0) + " · 收 " + (act.handoffs_received || 0) + "</span>" +
           "</div>" +
-          '<div class="agent-rw"><span class="rw-chip rw-write">写：共享核心（带出处）· 私有草稿</span><span class="rw-chip">读：共享核心全部' + ((act.handoffs_received || 0) ? " · 发来的交接包" : "") + "</span></div>" +
+          '<div class="agent-rw" title="写：共享核心（必须带出处和理由）+ 自己的私有草稿；读：共享核心全部 + 发给自己的交接包"><span class="rw-chip rw-write">✎ 写 核心+私有</span><span class="rw-chip">👁 读 核心' + ((act.handoffs_received || 0) ? "+交接" : "") + "</span></div>" +
           '<div class="agent-facts">' + (chips || emptyChips) + "</div>" +
           '<div class="agent-private' + (isOtherVp ? " is-muted" : "") + '" data-private="' + aid + '" role="button" tabindex="0" title="私有专项记忆，仅本人可读">' +
             '<span class="lock">' + (isOtherVp ? "🔒 " : "🔒 ") + "私有草稿 " + priv.count + " 条</span>" +
@@ -426,7 +443,8 @@
     const pct = Math.min(100, Math.round((sm.facts_count / sm.capacity) * 100));
 
     const handoffCount = (d.handoffs || []).length;
-    const corridorPad = 46 + handoffCount * 26;
+    // 走廊留白：最深的车道 + 标签高度 + 余量；与 drawNetLines 里的 dip 公式保持一致
+    const corridorPad = 86 + Math.max(0, handoffCount - 1) * 30;
     return (
       vpBar +
       '<div class="net-top">' +
@@ -461,7 +479,8 @@
     return '<button type="button" data-vp="' + id + '" class="' + (state.viewpoint === id ? "is-on" : "") + '">' + esc(label) + "</button>";
   }
 
-  /* 画交接弧线：统一走卡片下方的「底部走廊」——从 from 卡片底边中点出发，向下弯再从 to 卡片底边进入 */
+  /* 画交接弧线：统一走卡片下方的「底部走廊」——从 from 卡片底边中点出发，向下弯再从 to 卡片底边进入。
+     冲突中的事实：在两个 Agent 的芯片之间画一条琥珀色虚线 + 「冲突」标记（网络视图里一眼看到两边各持一说）。 */
   function drawNetLines() {
     const board = $("#net-board");
     const svg = $("#net-lines");
@@ -475,11 +494,14 @@
     const nodes = {};
     $$(".agent-node", board).forEach((el) => { nodes[el.dataset.agentNode] = el.getBoundingClientRect(); });
     const bottoms = Object.keys(nodes).map((k) => nodes[k].bottom - br.top);
-    const corridorBase = bottoms.length ? Math.max.apply(null, bottoms) + 8 : br.height - 40;
+    const maxBottom = bottoms.length ? Math.max.apply(null, bottoms) : br.height - 40;
 
-    // 预置的先画（在下层、颜色淡），现场的在上层
-    const list = (d.handoffs || []).slice().sort((a, b) => (a.preset ? 0 : 1) - (b.preset ? 0 : 1));
-    let liveLane = 0, presetLane = 0;
+    // 车道分配：现场交接放最浅一层（最醒目），预置交接依次往下排
+    const handoffs = d.handoffs || [];
+    let liveCount = handoffs.filter((h) => !h.preset).length;
+    // 预置的先画（下层、颜色淡），现场的在上层
+    const list = handoffs.slice().sort((a, b) => (a.preset ? 0 : 1) - (b.preset ? 0 : 1));
+    let liveLane = 0, presetLane = liveCount;
     list.forEach((h) => {
       const a = nodes[h.from_agent], b = nodes[h.to_agent];
       if (!a || !b) return;
@@ -492,9 +514,10 @@
       // 视角模式：当前视角读不到的交接包（接手方不是自己）整条变淡
       const unreadable = state.viewpoint !== "all" && h.to_agent !== state.viewpoint;
       const readable = state.viewpoint !== "all" && h.to_agent === state.viewpoint;
-      // 弧底高度：按车道错开（同一走廊里一条比一条深），再按跨度微调
+      // 弧底高度：以两张卡片里较低的那张为基准，再按车道错开、按跨度微调
+      const base = Math.max(ay, by);
       const span = bx - ax;
-      const dip = corridorBase + 26 + lane * 30 + Math.min(24, span * 0.05);
+      const dip = base + 26 + lane * 30 + Math.min(24, span * 0.05);
       const cpY = dip + 30;
       const path = "M" + ax.toFixed(1) + "," + ay.toFixed(1) +
         " C" + ax.toFixed(1) + "," + cpY.toFixed(1) + " " + bx.toFixed(1) + "," + cpY.toFixed(1) + " " + bx.toFixed(1) + "," + by.toFixed(1);
@@ -511,18 +534,24 @@
         '<text x="' + lx.toFixed(1) + '" y="' + (ly + 3.6).toFixed(1) + '" text-anchor="middle" font-size="10.5" font-weight="700" fill="' + color + '" font-family="PingFang SC, Microsoft YaHei, sans-serif">' + label + "</text></g>");
     });
 
-    // 冲突虚线：researcher 的 budget 芯片 ↔ pm 的 budget 芯片（正在冲突时）
+    // 冲突连线：同一 fact_key 的两条说法芯片之间画琥珀色虚线 + 中间一个「冲突」小标
     const conf = currentConflict();
     if (conf && !conf.resolved) {
-      const elA = board.querySelector('.fact-chip[data-fact="' + CSS.escape(currentConflictKey()) + '"][data-agent="researcher"]');
-      const elB = board.querySelector('.fact-chip[data-fact="' + CSS.escape(currentConflictKey()) + '"][data-agent="pm"]');
-      if (elA && elB) {
-        const ra = elA.getBoundingClientRect(), rb = elB.getBoundingClientRect();
-        const ax = ra.left - br.left + ra.width / 2 + 20, ay = ra.bottom - br.top + 2;
-        const bx = rb.left - br.left + rb.width / 2 - 20, by = rb.bottom - br.top + 2;
-        // 只看当前滚动位置：两条芯片可能一上一下，这里画一条顺着底下的弧线不现实，改为在两个芯片外缘贴一个琥珀色「冲突」标记
-        const mx = (ax + bx) / 2, my = Math.max(ay, by) + 26;
-        paths.push('<path d="M' + ax.toFixed(1) + ',' + ay.toFixed(1) + ' Q' + mx.toFixed(1) + ',' + (my + 10).toFixed(1) + ' ' + bx.toFixed(1) + ',' + by.toFixed(1) + '" stroke="#b45309" stroke-width="1.8" stroke-dasharray="5 5" opacity=".85" fill="none"/>');
+      const fk = currentConflictKey();
+      const chips = $$('.fact-chip.is-conflict[data-fact="' + CSS.escape(fk) + '"]', board);
+      if (chips.length >= 2) {
+        const ra = chips[0].getBoundingClientRect(), rb = chips[chips.length - 1].getBoundingClientRect();
+        // 从左边芯片的右缘连到右边芯片的左缘
+        const left = ra.left <= rb.left ? ra : rb, right = ra.left <= rb.left ? rb : ra;
+        const ax = left.right - br.left + 2, ay = left.top - br.top + left.height / 2;
+        const bx = right.left - br.left - 2, by = right.top - br.top + right.height / 2;
+        const mx = (ax + bx) / 2, my = (ay + by) / 2;
+        paths.push('<path d="M' + ax.toFixed(1) + "," + ay.toFixed(1) + ' Q' + mx.toFixed(1) + ',' + (my - 14).toFixed(1) + ' ' + bx.toFixed(1) + "," + by.toFixed(1) + '" stroke="#b45309" stroke-width="2" stroke-dasharray="5 4" fill="none"/>');
+        const label = "冲突";
+        const tw = 40;
+        paths.push('<g class="net-tag" data-conflict-tag="1" style="cursor:pointer">' +
+          '<rect x="' + (mx - tw / 2).toFixed(1) + '" y="' + (my - 28).toFixed(1) + '" width="' + tw + '" height="19" rx="9.5" fill="#b45309"/>' +
+          '<text x="' + mx.toFixed(1) + '" y="' + (my - 14.5).toFixed(1) + '" text-anchor="middle" font-size="10.5" font-weight="700" fill="#fff" font-family="PingFang SC, Microsoft YaHei, sans-serif">' + label + "</text></g>");
       }
     }
     svg.innerHTML = paths.join("");
@@ -686,7 +715,20 @@
     // 检索验证
     let verifyHtml = "";
     const ver = d.verification;
-    if (ver) {
+    if (ver && ver.open) {
+      // 冲突挂起、还没裁决：同一问题现在就能搜出两种说法
+      const q = ver.query;
+      const now = ver.before || [];
+      verifyHtml =
+        '<div class="verify">' +
+          '<div class="verify-head"><h3>检索验证 <span class="muted" style="font-size:12.5px;font-weight:400;font-family:var(--sans)">现在用同一问题 <span class="verify-q">' + esc(q) + "</span> 检索（只列 fact_key=" + esc(fk) + " 的记录）</span></h3>" +
+            '<span class="pill pill-conflict">待裁决 · 两种说法都能搜到</span></div>' +
+          '<div class="verify-col before" style="max-width:520px"><div class="verify-col-head"><span>裁决前（现在）</span><span>' + now.length + " 条</span></div><div class=\"verify-items\">" +
+            (now.length ? now.map((h) => vItem(h, "old")).join("") : '<div class="v-empty">没有命中</div>') +
+          "</div></div>" +
+          '<div class="verify-note"><b>矛盾就在这：</b>同一件事、同一个问题，库里同时躺着两条互相打架的说法（3000 和 8000）。裁决之后这里会变成前后对比：旧说法被 1 号账本过滤掉，只剩裁决记录。</div>' +
+        "</div>";
+    } else if (ver) {
       const q = ver.query;
       const before = ver.before || [];
       const after = ver.after || [];
@@ -745,8 +787,8 @@
       '<button type="button" class="v-item ' + (res ? "is-res" : "is-old") + '" data-ver-hit="1" data-claim="' + esc(h.claim || "") + '" data-text="' + esc(h.text || "") + '">' +
         '<span class="v-claim">' + esc(h.claim || "?") + "</span>" +
         '<span class="v-main"><b>' + esc(res ? "【裁决】" : (h.source || "未注明")) + "</b>" +
-        "<span>" + esc(fmtTime(h.written_at || h.created_at)) + (res ? " · 新记录 supersedes" : " · 旧说法") + "</span></span>" +
-        (res ? '<span class="pill pill-resolved">裁决记录</span>' : '<span class="pill pill-conflict">旧说法</span>') +
+        "<span>" + esc(fmtTime(h.written_at || h.created_at)) + (res ? " · 新记录 supersedes" : " · 说法") + "</span></span>" +
+        (res ? '<span class="pill pill-resolved">裁决记录</span>' : '<span class="pill pill-conflict">待裁决</span>') +
       "</button>"
     );
   }
@@ -944,7 +986,7 @@
     const stats = [
       { k: "共享核心事实", v: sm.facts_count, s: "预置 " + sm.preset_facts + " · 现场 " + sm.live_facts, cls: "" },
       { k: "未决冲突", v: sm.open_conflicts, s: sm.open_conflicts ? "等你裁决" : "没有挂起", cls: sm.open_conflicts ? "is-warn" : "" },
-      { k: "已裁决冲突", v: sm.resolved_conflicts, s: sm.resolved_conflicts ? "已写回 super­sedes" : "还没裁决", cls: sm.resolved_conflicts ? "is-good" : "" },
+      { k: "已裁决冲突", v: sm.resolved_conflicts, s: sm.resolved_conflicts ? "已写回 supersedes" : "还没裁决", cls: sm.resolved_conflicts ? "is-good" : "" },
       { k: "已遗忘（软删除）", v: sm.archived_count, s: "账本 archived", cls: sm.archived_count ? "is-bad" : "" },
       { k: "交接包", v: (sm.preset_handoffs || 0) + (sm.live_handoffs || 0), s: "预置 " + sm.preset_handoffs + " · 现场 " + sm.live_handoffs, cls: "" },
       { k: "私有草稿", v: (sm.preset_private || 0) + (sm.live_private || 0), s: "预置 " + sm.preset_private + " · 现场 " + sm.live_private, cls: "" },
@@ -1102,6 +1144,19 @@
     const h = (d.handoffs || []).find((x) => x.id === id);
     if (!h) return "";
     const p = h.packet || {};
+    // 压缩摘要的量化：7 个固定字段、正文字数、引用条数；协议要求「3–5 条核心记忆」
+    const pktText = [p.task, p.dont_repeat].concat(p.confirmed_facts || [], p.key_decisions || [], p.open_questions || [], p.next_steps || []).filter(Boolean).join("");
+    const factsN = (p.confirmed_facts || []).length;
+    const citesN = (h.cites || []).length;
+    const rawLen = String(h.text || "").length;
+    const compactRow = h.packet
+      ? '<div class="d-stats">' +
+          '<div class="d-stat"><b>' + factsN + '</b><span>已确认事实（协议 3–5 条）' + (factsN >= 3 && factsN <= 5 ? " ✓" : "") + "</span></div>" +
+          '<div class="d-stat"><b>' + citesN + "</b><span>引用记忆</span></div>" +
+          '<div class="d-stat"><b>' + pktText.length + '</b><span>摘要字数</span></div>' +
+          '<div class="d-stat"><b>' + rawLen + '</b><span>入库正文（含字段名）</span></div>' +
+        "</div>"
+      : "";
     const list = (v) => Array.isArray(v) ? '<ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px">' + v.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ol>" : esc(v || "无");
     const cites = (h.cites || []).map((fk) => '<button type="button" class="backref-chip mono" data-open-fact="' + esc(fk) + '">' + esc(fk) + "</button>").join(" ") || '<span class="muted">—</span>';
     return (
@@ -1111,6 +1166,7 @@
         '<button type="button" class="btn btn-ghost btn-sm" data-close-drawer="1">✕</button></div>' +
       '<div class="drawer-body">' +
         (h.memory_id ? '<div class="d-section"><div class="d-label">MemoraX 记忆 id</div><div class="mono">' + esc(h.memory_id) + "</div></div>" : "") +
+        compactRow +
         (h.packet
           ? '<div class="d-section"><div class="d-label">任务</div><div class="d-quote">' + esc(p.task) + "</div></div>" +
             '<div class="d-section"><div class="d-label">已确认事实</div><div style="font-size:13.5px">' + list(p.confirmed_facts) + "</div></div>" +
@@ -1356,10 +1412,13 @@
         await sleep(1000);
       }
       if (cur() === 3) {
-        state.view = "provenance";
+        state.view = "conflict";
         render();
-        await sleep(500);
+        await sleep(600);
         await doStep("outcome");
+        await sleep(500);
+        state.view = "network";     // 结果变化落在记忆网络：看芯片/结论/统计怎么变
+        render();
         await sleep(700);
       }
     } finally {
@@ -1492,6 +1551,10 @@
 
     const netTag = closest("[data-handoff]");
     if (netTag) { openDrawer({ type: "handoff", key: netTag.dataset.handoff }); return; }
+
+    // 网络图里弧线上的「冲突」小标：直接跳到冲突裁决页
+    const confTag = closest("[data-conflict-tag]");
+    if (confTag) { state.view = "conflict"; render(); return; }
 
     const toggleC = closest("[data-toggle-concl]");
     if (toggleC) {

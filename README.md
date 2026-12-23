@@ -93,7 +93,7 @@ webapp/                 3 号呈现层：记忆网络 + 冲突裁决 + 引用溯
 ├── service.py          PresenterService：只读消费 MemoryStore 视图 + 现场 4 步剧本
 ├── bootstrap.py        离线（FakeMemorax + 预置历史）/ 真实（MemoraxClient）两种装配
 ├── demo_contract.json  2 号 → 3 号输出契约样例（预置剧本，页面「数据声明」如实标注）
-├── static/             index.html / styles.css / app.js（原生 JS，无构建）
+├── static/             index.html / blackhole.js / blackhole.css / app.js（WebGL 黑洞 + 原生 JS，无构建）
 └── README.md           3 号交付说明：启动、演示路径、API、契约、声明
 .env.example             环境变量样例（复制为 .env 填 Key）
 ```

@@ -3,100 +3,81 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>MemoraX · Agent 记忆网络</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%231d3a32'/%3E%3Ccircle cx='16' cy='8' r='3' fill='%23e8d9b5'/%3E%3Ccircle cx='8' cy='23' r='3' fill='%23e8d9b5'/%3E%3Ccircle cx='24' cy='23' r='3' fill='%23e8d9b5'/%3E%3Cpath d='M16 11v10M9 22l7-6 7 6' stroke='%23e8d9b5' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css">
+  <title>MemoraX · 记忆黑洞</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%2305070f'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23000'/%3E%3Ccircle cx='16' cy='16' r='7.5' fill='none' stroke='%23f0a03c' stroke-width='2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="blackhole.css">
 </head>
 <body>
-<canvas id="cosmos" class="cosmos-bg" aria-hidden="true"></canvas>
-<div class="cosmos-vignette" aria-hidden="true"></div>
-<div id="app" class="app">
-  <header class="topbar">
-    <div class="brand">
-      <div class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 32 32" width="28" height="28" fill="none">
-          <circle cx="16" cy="7" r="4" stroke="currentColor" stroke-width="2"/>
-          <circle cx="7" cy="24" r="4" stroke="currentColor" stroke-width="2"/>
-          <circle cx="25" cy="24" r="4" stroke="currentColor" stroke-width="2"/>
-          <path d="M14 10.5 9 20.5M18 10.5 23 20.5M11 24h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-          <circle cx="16" cy="16" r="2.2" fill="currentColor"/>
-        </svg>
-      </div>
-      <div>
-        <div class="brand-title">MemoraX <span>· Agent 记忆网络</span></div>
-        <div class="brand-sub">三个 Agent 接力完成一个长期项目：调研 → 产品 → 写作</div>
-      </div>
-    </div>
-    <div class="topbar-right">
-      <span id="mode-badge" class="mode-badge" title="数据来源">…</span>
-      <button id="btn-theme" class="btn btn-ghost-dark" type="button" aria-label="开关粒子动效" title="开关星云粒子动效（关掉后页面静态，省电）">
-        <svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(-24 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4.2" transform="rotate(36 12 12)"/></svg>
-        <span id="theme-label">动效 开</span>
-      </button>
-      <a id="btn-card" class="btn btn-ghost-dark" href="card.html" target="_blank" rel="noopener" title="一页纸记忆说明卡（可打印 / 存 PDF）">
-        <svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/></svg>说明卡
-      </a>
-      <button id="btn-declare" class="btn btn-ghost-dark" type="button"><svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r=".8" fill="currentColor"/></svg>数据声明</button>
-      <button id="btn-reset" class="btn btn-ghost-dark" type="button"><svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 0113.6-5.7L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M20 12a8 8 0 01-13.6 5.7L4 15.5"/><path d="M4 20v-4.5h4.5"/></svg>重置演示</button>
-    </div>
+<div id="stage" class="stage">
+  <canvas id="bh-canvas" class="bh-canvas" aria-hidden="true"></canvas>
+  <div class="bh-vignette" aria-hidden="true"></div>
+
+  <!-- 背景层：可点击的真实记忆节点，贴在黑洞引力场上 -->
+  <svg id="orbits" class="orbits" aria-hidden="true"></svg>
+
+  <!-- 左侧信息 -->
+  <header class="brand">
+    <div class="brand-kicker"><span class="dot"></span>MemoraX · T7 呈现层</div>
+    <h1 class="brand-title">记忆<em>黑洞</em></h1>
+    <p class="brand-sub">三个 Agent 共用一座引力井。<br>信息跌进去，被压成<strong>事实</strong>；<br>只有<strong>写入</strong>才能留下证据。</p>
+    <div class="brand-meta" id="brand-meta"></div>
   </header>
 
-  <nav id="stepper" class="stepper" aria-label="演示路径"></nav>
+  <div class="core-copy">
+    <div class="kicker"><i></i>核心命题</div>
+    <div class="claim" id="claim-line">三个 Agent，<em>共享</em>一个记忆核心</div>
+    <div class="claim-sub" id="claim-sub">拿走记忆，三个 Agent 各自失忆，接力就断了。</div>
+    <div class="pills" id="pills"></div>
+  </div>
 
-  <main class="layout">
-    <div class="main-col">
-      <section class="hero">
-        <div class="hero-copy">
-          <div id="hero-kicker" class="kicker">第 0 步 · 预置历史</div>
-          <h1 id="hero-title">三个 Agent 留下的 21 天记忆</h1>
-          <p id="hero-desc" class="hero-desc"></p>
-        </div>
-        <div id="hero-actions" class="hero-actions"></div>
-      </section>
-
-      <section class="core-band" id="core-band" aria-label="核心命题与 3D 记忆核心">
-        <div class="cb-floor" aria-hidden="true"></div>
-        <div class="cb-copy">
-          <div class="cb-kicker"><span class="cb-kicker-line"></span>核心命题</div>
-          <h2 class="cb-title">三个 Agent，<em>共享</em>一个记忆核心</h2>
-          <p class="cb-sub">共享核心所有人都能读 · 私有草稿只有自己能读 · 交接包只传给接手方。<b>拿走记忆，三个 Agent 各自失忆，接力就断了。</b></p>
-          <div class="cb-pills" id="cb-pills"></div>
-        </div>
-        <div class="cb-scene" id="cb-scene" aria-hidden="true">
-          <canvas id="core-canvas"></canvas>
-        </div>
-      </section>
-
-      <div class="tabs" role="tablist" aria-label="视图">
-        <button class="tab" data-view="network" role="tab" type="button">
-          <svg class="ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="2.4"/><circle cx="5" cy="18.5" r="2.4"/><circle cx="19" cy="18.5" r="2.4"/><path d="M10.6 7L6.4 16.4M13.4 7l4.2 9.4M7.4 18.5h9.2"/></svg> 记忆网络
-        </button>
-        <button class="tab" data-view="timeline" role="tab" type="button">
-          <svg class="ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/></svg>
-          时间轴
-        </button>
-        <button class="tab" data-view="conflict" role="tab" type="button">
-          <svg class="ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16"/><path d="M7 20h10"/><path d="M5 8h14"/><path d="M5 8l-2.5 6a3 3 0 005 0L5 8z"/><path d="M19 8l-2.5 6a3 3 0 005 0L19 8z"/></svg> 冲突裁决
-          <span id="tab-conflict-dot" class="tab-dot" hidden></span>
-        </button>
-        <button class="tab" data-view="provenance" role="tab" type="button">
-          <svg class="ico" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 007.1 0l2.4-2.4a5 5 0 00-7.1-7.1L11 4.9"/><path d="M14 11a5 5 0 00-7.1 0l-2.4 2.4a5 5 0 007.1 7.1L13 19.1"/></svg> 引用溯源
-        </button>
-      </div>
-
-      <section id="view" class="view" aria-live="polite"></section>
-
-      <section id="terminal" class="terminal" aria-label="现场写入日志"></section>
+  <!-- 右下：当前一幕（剧本） -->
+  <aside class="sheet" id="sheet" aria-live="polite">
+    <div class="sheet-head">
+      <div class="sheet-step" id="sheet-step">第 0 步 · 预置历史</div>
+      <div class="sheet-title" id="sheet-title">三个 Agent 留下的 21 天记忆</div>
     </div>
+    <p class="sheet-desc" id="sheet-desc"></p>
+    <div class="sheet-facts" id="sheet-facts"></div>
+    <div class="sheet-actions" id="sheet-actions"></div>
+  </aside>
 
-    <aside id="inspector" class="inspector" aria-label="记忆详情"></aside>
-  </main>
+  <!-- 顶部工具 -->
+  <nav class="tools" aria-label="工具">
+    <button id="btn-auto" class="tool" type="button" title="自动播放整条演示线">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg><span>自动演示</span>
+    </button>
+    <button id="btn-views" class="tool" type="button" title="展开四个视图（记忆网络 / 冲突裁决 / 引用溯源 / 时间轴）">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="1"/><rect x="14" y="4" width="7" height="7" rx="1"/><rect x="3" y="13" width="7" height="7" rx="1"/><rect x="14" y="13" width="7" height="7" rx="1"/></svg><span>全部视图</span>
+    </button>
+    <button id="btn-motion" class="tool" type="button" title="开关动效">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span id="motion-label">动效 开</span>
+    </button>
+    <a id="btn-card" class="tool" href="card.html" target="_blank" rel="noopener" title="一页纸说明卡">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/></svg><span>说明卡</span>
+    </a>
+    <button id="btn-reset" class="tool" type="button" title="重置演示">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 12a8 8 0 0113.6-5.7L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M20 12a8 8 0 01-13.6 5.7L4 15.5"/><path d="M4 20v-4.5h4.5"/></svg><span>重置</span>
+    </button>
+  </nav>
+
+  <div class="step-rail" id="step-rail" role="tablist" aria-label="演示路径"></div>
+
+  <div class="toast" id="toast" role="status"></div>
+
+  <!-- 四个视图抽屉 -->
+  <section class="drawer" id="drawer" hidden aria-label="全部视图">
+    <div class="drawer-bar">
+      <div class="drawer-tabs" id="drawer-tabs" role="tablist"></div>
+      <button id="btn-close" class="tool" type="button">收起</button>
+    </div>
+    <div class="drawer-body" id="drawer-body"></div>
+  </section>
+
+  <!-- 节点详情 -->
+  <aside class="node-panel" id="node-panel" hidden aria-label="记忆详情"></aside>
 </div>
 
-<div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
-<div id="modal-root" hidden></div>
-<div id="toast-root" aria-live="assertive"></div>
-
+<script src="blackhole.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -33,6 +33,8 @@
     'uniform float uFlash;',
     'uniform vec3  uTint;',
     'uniform float uMotion;',
+    'uniform vec2  uMouse;',
+    'uniform float uMouseK;',
     '',
     '#define STEPS 84',
     'const float DISK_IN  = 1.75;',
@@ -109,6 +111,10 @@
     'void main(){',
     '  vec2 frag = gl_FragCoord.xy;',
     '  vec2 uv = (frag - 0.5 * uRes - uShift) / uRes.y / uZoom;',
+    // 鼠标引力透镜：指针周围的光线被拉向指针（小黑洞式偏折）
+    '  vec2 muv = (uMouse - 0.5 * uRes - uShift) / uRes.y / uZoom;',
+    '  vec2 mdv = uv - muv;',
+    '  uv -= mdv * (uMouseK * 0.0028 / (dot(mdv, mdv) + 0.009));',
     '  vec3 ro = vec3(0.0, CAM_H, CAM_D);',
     '  vec3 fw = normalize(-ro);',
     '  vec3 rt = normalize(cross(fw, vec3(0.0, 1.0, 0.0)));',
@@ -210,7 +216,9 @@
       uConflict: gl.getUniformLocation(prog, 'uConflict'),
       uFlash: gl.getUniformLocation(prog, 'uFlash'),
       uTint: gl.getUniformLocation(prog, 'uTint'),
-      uMotion: gl.getUniformLocation(prog, 'uMotion')
+      uMotion: gl.getUniformLocation(prog, 'uMotion'),
+      uMouse: gl.getUniformLocation(prog, 'uMouse'),
+      uMouseK: gl.getUniformLocation(prog, 'uMouseK')
     };
     buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -226,6 +234,8 @@
     var motion = !reduced;
     var mood = { conflict: 0, tConflict: 0, flash: 0, tint: [1, 1, 1], tTint: [1, 1, 1] };
     var pointer = { x: 0, y: 0, tx: 0, ty: 0 };
+    // 鼠标引力透镜状态：鼠标 CSS 坐标（屏幕像素）、是否在窗口内、当前强度（0..1 平滑）
+    var mouse = { cx: 0, cy: 0, tx: 0, ty: 0, on: false, k: 0, tk: 0 };
     var zoom = 1, cx = 0, cy = 0, shiftX = 0, shiftY = 0, tShiftX = 0, tShiftY = 0;
     var time = 0;
     var raf = 0;
@@ -293,6 +303,11 @@
       mood.conflict += (mood.tConflict - mood.conflict) * 0.045;
       for (var i = 0; i < 3; i++) mood.tint[i] += (mood.tTint[i] - mood.tint[i]) * 0.035;
 
+      // 鼠标引力透镜：位置平滑跟随 + 强度渐入渐出
+      mouse.cx += (mouse.tx - mouse.cx) * 0.35;
+      mouse.cy += (mouse.ty - mouse.cy) * 0.35;
+      mouse.k += (mouse.tk - mouse.k) * 0.10;
+
       gl.useProgram(prog);
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);
       gl.enableVertexAttribArray(loc.aPos);
@@ -305,6 +320,10 @@
       gl.uniform1f(loc.uFlash, mood.flash);
       gl.uniform3f(loc.uTint, mood.tint[0], mood.tint[1], mood.tint[2]);
       gl.uniform1f(loc.uMotion, motion ? 1 : 0);
+      // uMouse 用 buffer 像素坐标（frag 同坐标系）：x 同向、y 翻转
+      var sx = canvas.width / cssW;
+      gl.uniform2f(loc.uMouse, mouse.cx * sx, (cssH - mouse.cy) * sx);
+      gl.uniform1f(loc.uMouseK, mouse.k);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
 
@@ -345,6 +364,14 @@
       },
       setMotion: function (on) { motion = !!on; },
       setPointer: function (nx, ny) { pointer.tx = Math.max(-1, Math.min(1, nx)); pointer.ty = Math.max(-1, Math.min(1, ny)); },
+      // 鼠标在屏幕上的 CSS 坐标（像素）；离开窗口时传 on=false 让透镜淡出
+      setMouse: function (cssX, cssY, on) {
+        if (typeof cssX === 'number' && typeof cssY === 'number') {
+          mouse.tx = Math.max(0, Math.min(cssW, cssX));
+          mouse.ty = Math.max(0, Math.min(cssH, cssY));
+        }
+        mouse.tk = on === false ? 0 : 1;
+      },
       layout: layoutNow,
       _debug: function () { return { quality: quality, w: canvas.width, h: canvas.height, time: time, zoom: zoom, sx: shiftX, sy: shiftY, cx: cx, cy: cy, tint: mood.tint, conflict: mood.conflict, flash: mood.flash, motion: motion, lost: gl.isContextLost() }; }
     };

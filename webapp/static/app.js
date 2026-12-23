@@ -31,6 +31,8 @@
   var tlPlaying = false;
   var geo = { cx: 0, cy: 0, shadowR: 0, orbitRx: 0 };
   var orbit = { items: [], links: [], rings: [] };
+  var mouseSX = -1e4, mouseSY = -1e4, mouseOn = false;
+  var mpx = -1e4, mpy = -1e4;      // 平滑后的鼠标位置（轨道拖拽用）
 
   /* ---------------- 小工具 ---------------- */
   function toast(msg, isErr) {
@@ -85,6 +87,7 @@
     var cv = $('#bh-canvas');
     if (window.BlackHole) bh = window.BlackHole.create(cv);
     window.__bh = bh;
+    window.__orbit = orbit;
     if (!bh) document.body.classList.add('no-webgl');
 
     var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -123,9 +126,11 @@
       }).catch(function (e) { toast(e.message, true); }).then(function () { busy = false; });
     });
     window.addEventListener('pointermove', function (ev) {
-      if (!bh) return;
-      bh.setPointer((ev.clientX / window.innerWidth) * 2 - 1, (ev.clientY / window.innerHeight) * 2 - 1);
+      mouseSX = ev.clientX; mouseSY = ev.clientY; mouseOn = true;
+      if (bh) bh.setPointer((ev.clientX / window.innerWidth) * 2 - 1, (ev.clientY / window.innerHeight) * 2 - 1);
     }, { passive: true });
+    window.addEventListener('pointerleave', function () { mouseOn = false; });
+    document.addEventListener('mouseleave', function () { mouseOn = false; });
     window.addEventListener('keydown', function (ev) {
       if (ev.key === 'Escape') { closePanel(); if (!$('#drawer').hidden) closeDrawer(); }
     });
@@ -138,9 +143,12 @@
     var dt = Math.min(0.05, (now - (lastT || now)) / 1000);
     lastT = now;
     if (motion && !document.hidden) orbitT += dt;
+    if (bh && mouseOn) bh.setMouse(mouseSX, mouseSY, true);
+    else if (bh) bh.setMouse(undefined, undefined, false);
     var L = bh ? bh.layout() : fallbackGeo();
     geo.cx = L.cx; geo.cy = L.cy; geo.shadowR = L.shadowR; geo.orbitRx = L.orbitRx;
     placeOrbit();
+    tickFlow(dt);
   }
 
   function fallbackGeo() {
@@ -427,7 +435,7 @@
       });
     });
 
-    // 把同环节点按角度排开，避免挤在一起
+  /* 把同环节点按角度排开，避免挤在一起 */
     [1, 2].forEach(function (ring) {
       var arr = nodes.filter(function (n) { return n.ring === ring && !n.conflict; });
       arr.sort(function (a, b) { return a.base - b.base; });
@@ -435,7 +443,34 @@
       arr.forEach(function (n, i) { n.base = i * gap + (hash(n.id) - 0.5) * gap * 0.35; });
     });
 
+    // 给每个节点建一份运动状态：角度 a、当前半径倍率 k（1 = 正常轨道）、角速度 w、
+    // 径向目标/速度（转交时被吸向 Agent 再归位）、鼠标位移（x/y 偏移，弹簧回位）
+    nodes.forEach(function (n) {
+      var prev = orbit.items.filter(function (p) { return p.id === n.id; })[0];
+      n.a = prev ? prev.a : n.base;
+      n.k = prev ? prev.k : 1;
+      n.kv = 0;                     // 径向速度
+      n.w = prev ? prev.w : n.speed;
+      n.ox = prev ? prev.ox : 0;    // 鼠标拖拽位移
+      n.oy = prev ? prev.oy : 0;
+      n.vx = prev ? prev.vx : 0;
+      n.vy = prev ? prev.vy : 0;
+      n.pulse = prev ? prev.pulse : 0;   // 被转交时的高亮脉冲
+      n.step = prev ? prev.step : 0;
+      n.ph = hash(n.id + 'ph') * Math.PI * 2;   // 潮汐形变相位
+      n.sx = prev ? prev.sx : 0; n.sy = prev ? prev.sy : 0;
+    });
+    orbit.byId = {};
+    nodes.forEach(function (n) { orbit.byId[n.id] = n; });
+
     orbit.items = nodes;
+
+    // 阶段切换的「记忆转交」动效：新阶段开始 → 一批预置事实被吸向对应 Agent，
+    // 再沿轨道散回原位（视觉上就是记忆被转交、存进核心）
+    if (orbit.prevStep !== undefined && S.step !== orbit.prevStep) {
+      scheduleTransfer(nodes, orbit.prevStep, S.step);
+    }
+    orbit.prevStep = S.step;
 
     svg.innerHTML = '';
     orbit.rings = [];
@@ -480,26 +515,113 @@
           : n.type === 'claim' ? (n.claim.claim + ' 元 · ' + n.claim.source)
             : '私有草稿 · 仅 ' + agName(n.agent) + ' 可读';
       g.setAttribute('aria-label', title);
-      var html = '';
+      var shapes = '', texts = '';
       if (n.type === 'agent') {
-        html = '<circle class="halo" r="' + (n.r + 10) + '" fill="' + n.color + '" opacity=".16"></circle>' +
-          '<circle class="core" r="' + n.r + '" fill="#0a0e1a" stroke="' + n.color + '" stroke-width="1.6"></circle>' +
-          '<text class="glyph" text-anchor="middle" dy="5.5" font-size="15">' + esc(n.glyph) + '</text>' +
+        shapes = '<circle class="halo" r="' + (n.r + 10) + '" fill="' + n.color + '" opacity=".16"></circle>' +
+          '<circle class="core" r="' + n.r + '" fill="#0a0e1a" stroke="' + n.color + '" stroke-width="1.6"></circle>';
+        texts = '<text class="glyph" text-anchor="middle" dy="5.5" font-size="15">' + esc(n.glyph) + '</text>' +
           '<text class="lbl" text-anchor="middle" y="' + (n.r + 15) + '">' + esc(AGENT_SHORT[n.agent]) + '</text>';
       } else if (n.type === 'private') {
-        html = '<circle class="core" r="' + n.r + '" fill="' + n.color + '" fill-opacity=".28" stroke="' + n.color + '" stroke-width="1" stroke-dasharray="2 2"></circle>';
+        shapes = '<circle class="core" r="' + n.r + '" fill="' + n.color + '" fill-opacity=".28" stroke="' + n.color + '" stroke-width="1" stroke-dasharray="2 2"></circle>';
       } else {
-        html = '<circle class="halo" r="' + (n.r + 5) + '" fill="' + n.color + '"></circle>' +
-          '<circle class="core" r="' + n.r + '" fill="' + n.color + '" stroke="rgba(5,7,15,.9)" stroke-width="1.4"></circle>' +
-          (n.label ? '<text class="lbl' + (n.type === 'claim' ? ' big' : '') + '" text-anchor="middle" y="' + (n.r + 13) + '">' + esc(n.label) + '</text>' : '');
+        shapes = '<circle class="halo" r="' + (n.r + 5) + '" fill="' + n.color + '"></circle>' +
+          '<circle class="core" r="' + n.r + '" fill="' + n.color + '" stroke="rgba(5,7,15,.9)" stroke-width="1.4"></circle>';
+        if (n.label) texts = '<text class="lbl' + (n.type === 'claim' ? ' big' : '') + '" text-anchor="middle" y="' + (n.r + 13) + '">' + esc(n.label) + '</text>';
       }
-      g.innerHTML = html;
+      // tail = 被拖拽时的拖尾；dfm = 只包图形，做潮汐形变时不拉伸文字
+      g.innerHTML = '<line class="tail" x1="0" y1="0" x2="0" y2="0"></line>' +
+        '<g class="dfm">' + shapes + '</g>' + texts;
+      n.dfm = g.querySelector('.dfm');
+      n.tail = g.querySelector('.tail');
+      n.haloEl = g.querySelector('.halo');
       g.addEventListener('click', function () { openNode(n); });
       g.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openNode(n); } });
       svg.appendChild(g);
       n.el = g;
     });
     placeOrbit();
+  }
+
+  /* 阶段切换的「记忆转交」：把一批节点吸向某个 Agent（或吸进核心），再散回原位 */
+  function scheduleTransfer(nodes, from, to) {
+    var mark = function (fn, agent, dur) {
+      nodes.forEach(function (n) {
+        if (!fn(n)) return;
+        n.pull = {
+          t: -(hash(n.id + to) * 0.34),            // 错开启动，像流水
+          dur: dur + hash(n.id) * 0.35,
+          agent: agent === 'self' ? n.agent : agent,
+          off: (hash(n.id + 'o') - 0.5) * 0.55,     // 落点相对 Agent 的角度偏移
+          k: 0
+        };
+      });
+    };
+    if (to === 1) {
+      // 交接：产品把决策压成一包交给写作 → pm 的事实被吸向写作 Agent，再散回原位
+      mark(function (n) { return n.type === 'fact' && n.agent === 'pm'; }, 'writer', 1.35);
+      mark(function (n) { return n.type === 'fact' && n.live && n.agent === 'writer'; }, 'writer', 1.0);
+    } else if (to === 2) {
+      // 冲突：两方各自把说法收回自己的轨道（对峙）
+      mark(function (n) { return n.type === 'fact'; }, 'self', 1.0);
+    } else if (to === 3) {
+      // 裁决：所有事实向黑洞坍缩再浮出——信息被压进核心、写成一条裁决
+      mark(function (n) { return n.type === 'fact'; }, null, 1.3);
+    } else if (to === 4) {
+      // 结果变化：写作 Agent 把新口径写回核心
+      mark(function (n) { return n.type === 'fact' && (n.agent === 'writer' || n.live); }, 'writer', 1.25);
+    }
+    // 被转交/写入的节点闪一下
+    nodes.forEach(function (n) { if (n.type === 'fact') n.pulse = 1; });
+  }
+
+  /* 每帧运动：公转推进、转交吸力曲线、鼠标引力拖拽（弹簧） */
+  function tickFlow(dt) {
+    if (mouseOn) {
+      if (mpx < -9000) { mpx = mouseSX; mpy = mouseSY; }
+      var mf = Math.min(1, dt * 14);
+      mpx += (mouseSX - mpx) * mf;
+      mpy += (mouseSY - mpy) * mf;
+    }
+    var step = Math.min(1.6, dt * 60);
+    var R = 215;   // 鼠标引力半径（px）
+    orbit.items.forEach(function (n) {
+      if (!motion) { if (n.pull) n.pull = null; }
+      else {
+        n.a += n.w * dt;
+        if (n.pull) {
+          if (n.pull.t < 0) n.pull.t += dt;
+          else {
+            n.pull.t += dt;
+            var u = n.pull.t / n.pull.dur;
+            if (u >= 1) n.pull = null;
+            else n.pull.k = Math.pow(Math.sin(Math.PI * u), 0.85);
+          }
+        }
+        if (n.pulse > 0.001) n.pulse *= Math.exp(-dt * 1.6); else n.pulse = 0;
+      }
+      // 鼠标引力拖拽：指针附近节点被吸过去，弹簧回位
+      if (mouseOn) {
+        var dx = mpx - n.sx, dy = mpy - n.sy;
+        var d2 = dx * dx + dy * dy;
+        if (d2 < R * R && d2 > 4) {
+          var d = Math.sqrt(d2);
+          var w = 1 - d / R;
+          w = w * w * (n.type === 'agent' ? 0.4 : 1);
+          n.vx += (dx / d) * w * 8 * step;
+          n.vy += (dy / d) * w * 8 * step;
+        }
+      }
+      // 弹簧回位 + 阻尼
+      n.vx += (-n.ox * 0.06 - n.vx * 0.11) * step;
+      n.vy += (-n.oy * 0.06 - n.vy * 0.11) * step;
+      n.ox += n.vx * step;
+      n.oy += n.vy * step;
+      // 限幅：最多被拖离轨道 70px，避免节点被吸进黑洞或跑出屏幕
+      var od = Math.hypot(n.ox, n.oy);
+      if (od > 70) { n.ox = n.ox / od * 70; n.oy = n.oy / od * 70; n.vx *= 0.5; n.vy *= 0.5; }
+      if (Math.abs(n.ox) < 0.02 && Math.abs(n.vx) < 0.02) { n.ox = 0; n.vx = 0; }
+      if (Math.abs(n.oy) < 0.02 && Math.abs(n.vy) < 0.02) { n.oy = 0; n.vy = 0; }
+    });
   }
 
   function placeOrbit() {
@@ -513,15 +635,55 @@
       rg.el.setAttribute('rx', (R * rg.k).toFixed(1));
       rg.el.setAttribute('ry', (R * rg.k * rg.ry).toFixed(1));
     });
+    var K = [1.30, 1.52, 1.75], FLAT = [0.90, 0.94, 1.0];
+    var absorbed = { researcher: 0, pm: 0, writer: 0 };
     var pos = {};
     orbit.items.forEach(function (n) {
-      var a = n.base + orbitT * n.speed;
-      var rad = R * [1.30, 1.52, 1.75][n.ring];
-      var flat = [0.90, 0.94, 1.0][n.ring];
-      var x = cx + Math.cos(a) * rad;
-      var y = cy + Math.sin(a) * rad * flat;
+      var a = n.a, k = n.k;
+      var pk = n.pull && n.pull.k > 0 ? n.pull.k : 0;
+      if (pk > 0 && n.pull.agent) {
+        var ag = orbit.byId['agent-' + n.pull.agent];
+        if (ag) {
+          a = a + (ag.a + n.pull.off - a) * pk;
+          k = k + (0.78 - k) * pk;
+          if (absorbed[n.pull.agent] !== undefined) absorbed[n.pull.agent] = Math.max(absorbed[n.pull.agent], pk);
+        }
+      } else if (pk > 0) {
+        k = k + (0.56 - k) * pk;      // 被吸进核心
+      }
+      // 黑洞潮汐微形变：越靠内环沿径向拉得越长，随时间轻微呼吸；转交时被拉长
+      var tidal = (K[0] / K[n.ring]) * (0.5 + 0.5 * Math.sin(orbitT * 1.6 + n.ph));
+      var isAgent = n.type === 'agent';
+      var sx = 1 + (isAgent ? 0.06 : 0.17) * tidal + 0.30 * pk;
+      var sy = 1 - (isAgent ? 0.04 : 0.10) * tidal;
+      // 引力径向微颤：半径 ±1.2% 呼吸
+      var rad = R * K[n.ring] * k * (1 + 0.012 * Math.sin(orbitT * 1.1 + n.ph));
+      var x = cx + Math.cos(a) * rad + n.ox;
+      var y = cy + Math.sin(a) * rad * FLAT[n.ring] + n.oy;
+      n.sx = x; n.sy = y;
       pos[n.id] = { x: x, y: y };
-      if (n.el) n.el.setAttribute('transform', 'translate(' + x.toFixed(1) + ',' + y.toFixed(1) + ')');
+      if (!n.el) return;
+      n.el.setAttribute('transform', 'translate(' + x.toFixed(1) + ',' + y.toFixed(1) + ')');
+      if (n.dfm) {
+        // 沿「节点→黑洞」的径向做非均匀缩放（潮汐拉伸）
+        var deg = Math.atan2(y - cy, x - cx) * 180 / Math.PI;
+        n.dfm.setAttribute('transform', 'rotate(' + deg.toFixed(1) + ') scale(' + sx.toFixed(3) + ',' + sy.toFixed(3) + ') rotate(' + (-deg).toFixed(1) + ')');
+      }
+      if (n.haloEl) {
+        var base = isAgent ? 0.16 + 0.5 * absorbed[n.agent] : 0.22;
+        n.haloEl.setAttribute('opacity', Math.min(1, base + n.pulse * 0.4 + pk * 0.35).toFixed(2));
+        if (isAgent) n.haloEl.setAttribute('r', (n.r + 10 + 12 * absorbed[n.agent] + 4 * pk).toFixed(1));
+      }
+      if (n.tail) {
+        var sp = Math.hypot(n.vx, n.vy);
+        if (sp > 0.25) {
+          n.tail.setAttribute('x2', (-n.vx * 6).toFixed(1));
+          n.tail.setAttribute('y2', (-n.vy * 6).toFixed(1));
+          n.tail.setAttribute('opacity', Math.min(0.85, sp * 0.22).toFixed(2));
+        } else if (n.tail.getAttribute('opacity') !== '0') {
+          n.tail.setAttribute('opacity', '0');
+        }
+      }
     });
     orbit.links.forEach(function (lk) {
       var a = pos['agent-' + lk.h.from_agent], b = pos['agent-' + lk.h.to_agent];

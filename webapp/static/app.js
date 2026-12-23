@@ -197,7 +197,7 @@
     const d = state.data;
     const badge = $("#mode-badge");
     badge.className = "mode-badge " + (d.mode === "live" ? "is-live" : "is-offline");
-    badge.textContent = d.mode === "live" ? "真实服务 · MemoraxClient" : "离线演示 · 假服务 + 预置历史";
+    badge.textContent = d.mode === "live" ? "LIVE · 真实 Memorax" : "DEMO · 离线演示";
     badge.title = d.mode === "live"
       ? "写入/检索调用真实 MemoraX（需要 .env 里的 Key）；不能重置"
       : "没有 .env / Key，用 1 号的 FakeMemorax 走真实流程，预置历史 16 + 2 + 4 条是演示剧本数据";
@@ -547,7 +547,7 @@
       const ax = a.left - br.left + a.width / 2, bx = b.left - br.left + b.width / 2;
       if (bx <= ax + 10) return; // 同一行内只画从左到右的交接
       const ay = a.bottom - br.top + 3, by = b.bottom - br.top + 3;
-      const color = h.preset ? "#a8783a" : "#2f6a54";
+      const color = h.preset ? "#c7a25a" : "#5fd0b0";
       const w = h.preset ? 1.7 : 2.6;
       const lane = h.preset ? presetLane++ : liveLane++;
       // 视角模式：当前视角读不到的交接包（接手方不是自己）整条变淡
@@ -560,17 +560,17 @@
       const cpY = dip + 30;
       const path = "M" + ax.toFixed(1) + "," + ay.toFixed(1) +
         " C" + ax.toFixed(1) + "," + cpY.toFixed(1) + " " + bx.toFixed(1) + "," + cpY.toFixed(1) + " " + bx.toFixed(1) + "," + by.toFixed(1);
-      paths.push('<path d="' + path + '" stroke="' + color + '" stroke-width="' + (unreadable ? 1.4 : w) + '" stroke-opacity="' + (unreadable ? .22 : (h.preset ? .5 : .9)) + '" class="' + (h.preset || unreadable ? "" : "flow") + '"/>');
-      paths.push('<circle cx="' + ax.toFixed(1) + '" cy="' + ay.toFixed(1) + '" r="4.5" fill="#fffdf8" stroke="' + color + '" stroke-width="' + w + '"/>');
+      paths.push('<path d="' + path + '" stroke="' + color + '" stroke-width="' + (unreadable ? 1.4 : w) + '" stroke-opacity="' + (unreadable ? .2 : (h.preset ? .55 : .95)) + '" class="' + (h.preset || unreadable ? "" : "flow") + '" style="filter:drop-shadow(0 0 6px ' + color + ')"/>');
+      paths.push('<circle cx="' + ax.toFixed(1) + '" cy="' + ay.toFixed(1) + '" r="4.5" fill="#0b1226" stroke="' + color + '" stroke-width="' + w + '"/>');
       paths.push('<circle cx="' + bx.toFixed(1) + '" cy="' + by.toFixed(1) + '" r="4.5" fill="' + color + '"/>');
       // 标签贴在弧底正中
       const lx = (ax + bx) / 2, ly = dip + 12;
       const label = (unreadable ? "读不到 · " : (h.preset ? "预置交接" : "现场交接") + " → ") + (AGENT_SHORT[h.to_agent] || h.to_agent);
       const tw = label.length * 10.6 + 24;
-      const fill = unreadable ? "#f1ede4" : readable ? "#e3f1ea" : (h.preset ? "#fbf4e6" : "#e6f2ec");
+      const fill = unreadable ? "rgba(24,32,56,.85)" : readable ? "rgba(20,44,42,.95)" : (h.preset ? "rgba(34,28,18,.92)" : "rgba(14,36,34,.95)");
       paths.push('<g class="net-tag" data-handoff="' + esc(h.id) + '" style="cursor:pointer" opacity="' + (unreadable ? .55 : 1) + '">' +
         '<rect x="' + (lx - tw / 2).toFixed(1) + '" y="' + (ly - 10).toFixed(1) + '" width="' + tw.toFixed(1) + '" height="20" rx="10" fill="' + fill + '" stroke="' + color + '" stroke-width="' + (readable ? 2 : 1.2) + '"/>' +
-        '<text x="' + lx.toFixed(1) + '" y="' + (ly + 3.6).toFixed(1) + '" text-anchor="middle" font-size="10.5" font-weight="700" fill="' + color + '" font-family="PingFang SC, Microsoft YaHei, sans-serif">' + label + "</text></g>");
+        '<text x="' + lx.toFixed(1) + '" y="' + (ly + 3.6).toFixed(1) + '" text-anchor="middle" font-size="10.5" font-weight="700" fill="' + (h.preset ? "#ffd9a0" : "#8ef0d4") + '" font-family="PingFang SC, Microsoft YaHei, sans-serif">' + label + "</text></g>");
     });
 
     // 冲突连线：同一 fact_key 的两条说法芯片之间画琥珀色虚线 + 中间一个「冲突」小标
@@ -585,12 +585,12 @@
         const ax = left.right - br.left + 2, ay = left.top - br.top + left.height / 2;
         const bx = right.left - br.left - 2, by = right.top - br.top + right.height / 2;
         const mx = (ax + bx) / 2, my = (ay + by) / 2;
-        paths.push('<path d="M' + ax.toFixed(1) + "," + ay.toFixed(1) + ' Q' + mx.toFixed(1) + ',' + (my - 14).toFixed(1) + ' ' + bx.toFixed(1) + "," + by.toFixed(1) + '" stroke="#b45309" stroke-width="2" stroke-dasharray="5 4" fill="none"/>');
+        paths.push('<path d="M' + ax.toFixed(1) + "," + ay.toFixed(1) + ' Q' + mx.toFixed(1) + ',' + (my - 14).toFixed(1) + ' ' + bx.toFixed(1) + "," + by.toFixed(1) + '" stroke="#f0a03c" stroke-width="2" stroke-dasharray="5 4" fill="none" style="filter:drop-shadow(0 0 6px rgba(240,160,60,.8))"/>');
         const label = "冲突";
         const tw = 40;
         paths.push('<g class="net-tag" data-conflict-tag="1" style="cursor:pointer">' +
-          '<rect x="' + (mx - tw / 2).toFixed(1) + '" y="' + (my - 28).toFixed(1) + '" width="' + tw + '" height="19" rx="9.5" fill="#b45309"/>' +
-          '<text x="' + mx.toFixed(1) + '" y="' + (my - 14.5).toFixed(1) + '" text-anchor="middle" font-size="10.5" font-weight="700" fill="#fff" font-family="PingFang SC, Microsoft YaHei, sans-serif">' + label + "</text></g>");
+          '<rect x="' + (mx - tw / 2).toFixed(1) + '" y="' + (my - 28).toFixed(1) + '" width="' + tw + '" height="19" rx="9.5" fill="#f0a03c"/>' +
+          '<text x="' + mx.toFixed(1) + '" y="' + (my - 14.5).toFixed(1) + '" text-anchor="middle" font-size="10.5" font-weight="700" fill="#1a0f02" font-family="PingFang SC, Microsoft YaHei, sans-serif">' + label + "</text></g>");
       }
     }
     svg.innerHTML = paths.join("");
@@ -1798,7 +1798,7 @@
 
     // 顶栏按钮里现在有 SVG 图标，点到的可能是子元素 → 用 closest 找按钮本身
     if (closest("#btn-declare")) { showDeclareModal(); return; }
-    if (closest("#btn-theme")) { toggleTheme(); return; }
+    if (closest("#btn-theme")) { toggleMotion(); return; }
     if (closest("#btn-reset")) { showResetModal(); return; }
   });
 
@@ -1833,356 +1833,409 @@
     if (state.view === "network") drawNetLines();
   }, { passive: true });
 
-  /* ---------- 主题（浅色 / 深色，存 localStorage） ---------- */
-  const THEME_KEY = "memorax-theme";
-  function applyTheme(theme) {
-    const t = theme === "dark" ? "dark" : "light";
-    document.documentElement.setAttribute("data-theme", t);
+  /* ---------- 主题：整站深空暗色（固定），顶栏按钮改为「粒子动效开/关」 ---------- */
+  const MOTION_KEY = "memorax-motion";
+  function applyMotion(on) {
+    document.documentElement.setAttribute("data-motion", on ? "on" : "off");
     const label = $("#theme-label");
-    if (label) label.textContent = t === "dark" ? "浅色" : "深色";
-    try { localStorage.setItem(THEME_KEY, t); } catch (e) { /* 隐私模式忽略 */ }
-    if (state.view === "network") requestAnimationFrame(drawNetLines);
-    if (scene3d.canvas) drawScene();
+    if (label) label.textContent = on ? "动效 开" : "动效 关";
+    try { localStorage.setItem(MOTION_KEY, on ? "1" : "0"); } catch (e) { /* 隐私模式忽略 */ }
+    if (!on) {
+      cosmos.reduced = true; coreNebula.reduced = true;
+      if (cosmos.canvas) drawCosmos(); if (coreNebula.canvas) drawCoreNebula();
+    } else {
+      const rm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      cosmos.reduced = !!rm; coreNebula.reduced = !!rm;
+      startCosmos(); startCoreNebula();
+    }
   }
-  function initTheme() {
+  function initMotion() {
     let saved = null;
-    try { saved = localStorage.getItem(THEME_KEY); } catch (e) { /* ignore */ }
-    const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-    applyTheme(saved || (prefersDark ? "dark" : "light"));
+    try { saved = localStorage.getItem(MOTION_KEY); } catch (e) { /* ignore */ }
+    applyMotion(saved == null ? true : saved === "1");
   }
-  function toggleTheme() {
-    const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
-    applyTheme(cur === "dark" ? "light" : "dark");
+  function toggleMotion() {
+    const on = document.documentElement.getAttribute("data-motion") !== "off";
+    applyMotion(!on);
   }
 
   /* =====================================================================
-     3D 记忆核心场景（Canvas 2D 手写透视投影，零依赖）
-     中心是共享核心记忆球，三个 Agent 沿倾斜轨道环绕；冲突时核心变琥珀并裂成两半
+     深空星云引擎（Canvas 2D，零依赖）
+     - 全屏：#cosmos 铺底——深空星场 + 缓慢流动的星云雾 + 鼠标像黑洞一样吸动粒子
+     - 面板：#core-canvas 嵌在核心带里——共享记忆核心是一团星云，三个 Agent 是星云里的三颗亮星
+     状态联动：冲突 → 整体转琥珀、核心被撕开；已裁决 → 收束成一颗亮核、旧星变暗
      ===================================================================== */
-  const scene3d = {
-    canvas: null, ctx: null, raf: 0, w: 0, h: 0, dpr: 1, t: 0,
-    corePts: [], agents: [], sparks: [], running: false, visible: true, reduced: false,
+  const cosmos = {
+    canvas: null, ctx: null, w: 0, h: 0, dpr: 1, raf: 0, t: 0, running: false, visible: true, reduced: false,
+    stars: [], dust: [], mouse: { x: 0, y: 0, vx: 0, vy: 0, active: false, inside: false },
     state: { step: 0, open: false, resolved: false, winner: null },
   };
+  const coreNebula = {
+    canvas: null, ctx: null, w: 0, h: 0, dpr: 1, t: 0, raf: 0, running: false, visible: true, reduced: false,
+    pts: [], stars: [], mouse: { x: 0, y: 0, active: false },
+  };
 
-  function fibSphere(n) {
-    const pts = [];
-    const phi = Math.PI * (3 - Math.sqrt(5));
-    for (let i = 0; i < n; i++) {
-      const y = 1 - (i / (n - 1)) * 2;
-      const r = Math.sqrt(Math.max(0, 1 - y * y));
-      const th = phi * i;
-      pts.push({ x: Math.cos(th) * r, y: y, z: Math.sin(th) * r });
-    }
-    return pts;
-  }
-
-  function initScene() {
-    const canvas = $("#core-canvas");
-    if (!canvas) return;
-    scene3d.canvas = canvas;
-    scene3d.ctx = canvas.getContext("2d");
-    scene3d.corePts = fibSphere(170);
-    scene3d.reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    resizeScene();
-    if (window.ResizeObserver) {
-      new ResizeObserver(() => { resizeScene(); drawScene(); }).observe(canvas.parentElement);
-    } else {
-      window.addEventListener("resize", () => { resizeScene(); drawScene(); });
-    }
-    // 离屏暂停
-    if ("IntersectionObserver" in window) {
-      new IntersectionObserver((es) => {
-        scene3d.visible = es[0].isIntersecting;
-        if (scene3d.visible && !scene3d.reduced) startScene(); else cancelAnimationFrame(scene3d.raf);
-      }, { threshold: 0.05 }).observe(canvas.parentElement);
-    }
-    document.addEventListener("visibilitychange", () => {
-      if (document.hidden) cancelAnimationFrame(scene3d.raf);
-      else if (!scene3d.reduced) startScene();
-    });
-    startScene();
-  }
-
-  function resizeScene() {
-    const c = scene3d.canvas;
-    if (!c) return;
-    const box = c.parentElement.getBoundingClientRect();
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    scene3d.w = Math.max(240, box.width);
-    scene3d.h = Math.max(180, box.height);
-    scene3d.dpr = dpr;
-    c.width = Math.round(scene3d.w * dpr);
-    c.height = Math.round(scene3d.h * dpr);
-    c.style.width = scene3d.w + "px";
-    c.style.height = scene3d.h + "px";
-    scene3d.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  }
-
-  function startScene() {
-    if (!scene3d.canvas || scene3d.running || scene3d.reduced) { drawScene(); return; }
-    scene3d.running = true;
-    const loop = () => {
-      if (!scene3d.visible || document.hidden) { scene3d.running = false; return; }
-      scene3d.t += 0.016;
-      drawScene();
-      scene3d.raf = requestAnimationFrame(loop);
-    };
-    scene3d.raf = requestAnimationFrame(loop);
-  }
-
-  function sceneTheme() {
-    const dark = document.documentElement.getAttribute("data-theme") === "dark";
-    return dark
-      ? { bg: "rgba(0,0,0,0)", core: "#6fb79b", coreDim: "rgba(111,183,155,", agent: ["#6fb79b", "#8db8dd", "#e0b06a"], amber: "#e8a85a", ink: "#e8ede8", muted: "#93a199", ring: "rgba(255,255,255,.10)" }
-      : { bg: "rgba(0,0,0,0)", core: "#2f6a54", coreDim: "rgba(47,106,84,", agent: ["#2f6a54", "#2b5d86", "#8a5a1c"], amber: "#b45309", ink: "#1c2621", muted: "#66716b", ring: "rgba(28,38,33,.10)" };
-  }
-
-  function project(p, cx, cy, fov) {
-    // 简单透视：z 越大越远
-    const scale = fov / (fov + p.z);
-    return { x: cx + p.x * scale, y: cy + p.y * scale, s: scale, z: p.z };
-  }
-
-  function drawScene() {
-    const ctx = scene3d.ctx;
-    if (!ctx) return;
-    const W = scene3d.w, H = scene3d.h, t = scene3d.t;
-    const th = sceneTheme();
-    const st = scene3d.state;
-    const cx = W * 0.5, cy = H * 0.47;
-    const R = Math.min(W, H) * 0.27;       // 核心半径
-    const fov = R * 3.2;
-    ctx.clearRect(0, 0, W, H);
-
-    // 背景柔光
-    const glowCol = st.open ? th.amber : (st.resolved ? th.core : th.core);
-    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 2.6);
-    g.addColorStop(0, hexA(glowCol, st.open ? 0.22 : 0.16));
-    g.addColorStop(1, hexA(glowCol, 0));
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
-
-    // 轨道环（3 个倾斜椭圆，陀螺仪感）
-    const rings = [
-      { rx: R * 2.35, ry: R * 0.68, rot: -0.2 + Math.sin(t * 0.3) * 0.05, speed: 0.25, col: th.ring },
-      { rx: R * 2.15, ry: R * 0.82, rot: 0.55, speed: -0.18, col: th.ring },
-      { rx: R * 1.9, ry: R * 0.52, rot: 1.25, speed: 0.12, col: th.ring },
-    ];
-    rings.forEach((r) => {
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(r.rot);
-      ctx.beginPath();
-      ctx.ellipse(0, 0, r.rx, r.ry, 0, 0, Math.PI * 2);
-      ctx.strokeStyle = r.col;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.restore();
-    });
-
-    // 核心球：旋转点云
-    const rotY = t * 0.45, rotX = -0.35 + Math.sin(t * 0.22) * 0.12;
-    const cosY = Math.cos(rotY), sinY = Math.sin(rotY), cosX = Math.cos(rotX), sinX = Math.sin(rotX);
-    const pulse = st.open ? 0.5 + 0.5 * Math.sin(t * 4.2) : 1;
-    const pts = scene3d.corePts.map((p, i) => {
-      // 冲突时核心沿竖直方向裂开一点
-      const split = st.open ? (p.y > 0 ? 1 : -1) * (0.10 + 0.05 * pulse) : 0;
-      const splitZ = st.open ? (p.y > 0 ? 1 : -1) * (0.18 + 0.06 * pulse) : 0;
-      let x = p.x * R, y = (p.y + split) * R, z = (p.z + splitZ) * R;
-      // rotY
-      let x1 = x * cosY - z * sinY, z1 = x * sinY + z * cosY;
-      // rotX
-      let y1 = y * cosX - z1 * sinX, z2 = y * sinX + z1 * cosX;
-      return { x: x1, y: y1, z: z2, i };
-    });
-    pts.sort((a, b) => a.z - b.z);
-    pts.forEach((p) => {
-      const pr = project(p, cx, cy, fov);
-      const depth = (p.z + R) / (2 * R); // 0 近 1 远
-      const alpha = 0.15 + (1 - depth) * 0.75;
-      const rad = (1.1 + (1 - depth) * 1.5);
-      const col = st.open ? th.amber : (st.resolved ? th.core : th.core);
-      ctx.beginPath();
-      ctx.arc(pr.x, pr.y, rad * pr.s, 0, Math.PI * 2);
-      ctx.fillStyle = hexA(col, alpha);
-      ctx.fill();
-    });
-    // 玻璃球内发光 + 球体边线（3D 球感）
-    const ball = ctx.createRadialGradient(cx - R * 0.32, cy - R * 0.36, R * 0.05, cx, cy, R * 1.02);
-    ball.addColorStop(0, hexA(glowCol, st.open ? 0.26 : 0.20));
-    ball.addColorStop(0.55, hexA(glowCol, 0.05));
-    ball.addColorStop(1, hexA(glowCol, 0.0));
-    ctx.beginPath();
-    ctx.arc(cx, cy, R, 0, Math.PI * 2);
-    ctx.fillStyle = ball;
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(cx, cy, R * 0.98, 0, Math.PI * 2);
-    ctx.strokeStyle = hexA(glowCol, st.open ? 0.4 + 0.25 * pulse : 0.26);
-    ctx.lineWidth = 1.3;
-    ctx.stroke();
-    // 球面高光点
-    ctx.beginPath();
-    ctx.arc(cx - R * 0.34, cy - R * 0.38, R * 0.2, 0, Math.PI * 2);
-    ctx.fillStyle = hexA("#ffffff", 0.10);
-    ctx.fill();
-    // 赤道环（球体旋转感）
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(-0.32 + Math.sin(t * 0.5) * 0.06);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, R * 1.02, R * 0.28, 0, 0, Math.PI * 2);
-    ctx.strokeStyle = hexA(glowCol, 0.35);
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.restore();
-
-    // 核心标签：贴在核心上方的弧形标题带里（不压点云）
-    ctx.save();
-    ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    ctx.font = '700 ' + Math.round(R * 0.21) + 'px "Noto Serif SC", "Songti SC", SimSun, serif';
-    ctx.fillStyle = hexA(st.open ? th.amber : th.core, 0.9);
-    ctx.fillText("共享记忆核心", cx, cy - R * 1.46);
-    ctx.font = '600 ' + Math.round(R * 0.145) + 'px "Noto Sans SC", "PingFang SC", sans-serif';
-    ctx.fillStyle = th.muted;
-    ctx.fillText(st.open ? "冲突中 · 两种说法并存" : (st.resolved ? "已裁决 · 只留一条" : "所有 Agent 可读 · 写要带出处"), cx, cy + R * 1.56);
-    ctx.restore();
-
-    // 三个 Agent 沿轨道环绕
-    const agents = [
-      { id: "researcher", glyph: "研", col: th.agent[0], ang: 0.4, rx: R * 2.15, ry: R * 0.62, tilt: -0.2, speed: 0.42 },
-      { id: "pm", glyph: "产", col: th.agent[1], ang: 2.4, rx: R * 2.35, ry: R * 0.7, tilt: 0.3, speed: 0.34 },
-      { id: "writer", glyph: "写", col: th.agent[2], ang: 4.5, rx: R * 2.0, ry: R * 0.56, tilt: 0.85, speed: 0.5 },
-    ];
-    const drawn = [];
-    agents.forEach((a) => {
-      const ang = a.ang + t * a.speed;
-      let x = Math.cos(ang) * a.rx, z = Math.sin(ang) * a.ry;
-      // 倾斜
-      const y = z * Math.sin(a.tilt);
-      const zz = z * Math.cos(a.tilt);
-      const pr = project({ x, y, z: zz }, cx, cy, fov);
-      drawn.push({ a, pr, depth: (zz + R * 2) / (R * 4) });
-    });
-    drawn.sort((p, q) => q.depth - p.depth);
-    drawn.forEach(({ a, pr, depth }) => {
-      const near = 1 - Math.max(0, Math.min(1, depth));
-      // 连线到核心
-      const grd = ctx.createLinearGradient(pr.x, pr.y, cx, cy);
-      grd.addColorStop(0, hexA(a.col, 0.55 * (0.4 + near * 0.6)));
-      grd.addColorStop(1, hexA(a.col, 0.05));
-      ctx.beginPath();
-      ctx.moveTo(pr.x, pr.y);
-      ctx.lineTo(cx, cy);
-      ctx.strokeStyle = grd;
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-      // 线上流动的光点
-      const f = (t * 0.6 + a.ang) % 1;
-      ctx.beginPath();
-      ctx.arc(pr.x + (cx - pr.x) * f, pr.y + (cy - pr.y) * f, 1.8, 0, Math.PI * 2);
-      ctx.fillStyle = hexA(a.col, 0.9 * near);
-      ctx.fill();
-      // 节点
-      const rad = 11 * (0.72 + near * 0.38);
-      ctx.beginPath();
-      ctx.arc(pr.x, pr.y, rad + 5, 0, Math.PI * 2);
-      ctx.fillStyle = hexA(a.col, 0.12 + near * 0.1);
-      ctx.fill();
-      const ag = ctx.createRadialGradient(pr.x - rad * 0.35, pr.y - rad * 0.35, rad * 0.1, pr.x, pr.y, rad);
-      ag.addColorStop(0, hexA("#ffffff", 0.55));
-      ag.addColorStop(0.25, hexA(a.col, 0.95));
-      ag.addColorStop(1, hexA(a.col, 0.85));
-      ctx.beginPath();
-      ctx.arc(pr.x, pr.y, rad, 0, Math.PI * 2);
-      ctx.fillStyle = ag;
-      ctx.globalAlpha = 0.55 + near * 0.45;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.font = '700 ' + Math.round(rad * 0.95) + 'px "Noto Serif SC", "Songti SC", SimSun, serif';
-      ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillStyle = "#fffdf8";
-      ctx.fillText(a.glyph, pr.x, pr.y + 0.5);
-    });
-
-    // 冲突时：两个说法节点对峙
-    if (st.open) {
-      const lx = cx - R * 1.62, rx2 = cx + R * 1.62, yy = cy;
-      ctx.setLineDash([5, 4]);
-      ctx.beginPath(); ctx.moveTo(lx, yy); ctx.lineTo(rx2, yy);
-      ctx.strokeStyle = hexA(th.amber, 0.75); ctx.lineWidth = 1.4; ctx.stroke();
-      ctx.setLineDash([]);
-      [[lx, "3000", "调研说法", 0], [rx2, "8000", "评审会说法", 1]].forEach(([x, val, who, i]) => {
-        const r = 16 + (i === 1 ? 1.5 * pulse : 0);
-        ctx.beginPath(); ctx.arc(x, yy, r, 0, Math.PI * 2);
-        ctx.fillStyle = hexA(th.amber, i === 0 ? 0.14 : 0.26);
-        ctx.fill();
-        ctx.strokeStyle = hexA(th.amber, 0.95); ctx.lineWidth = 1.6; ctx.stroke();
-        ctx.font = '700 12px "Noto Serif SC", "Songti SC", SimSun, serif';
-        ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.fillStyle = i === 1 ? "#ffd894" : th.amber;
-        ctx.fillText(val, x, yy + 0.5);
-        ctx.font = '600 9px "Noto Sans SC", "PingFang SC", sans-serif';
-        ctx.fillStyle = th.muted;
-        ctx.fillText(who, x, yy + 28);
-      });
-      // 中间小闪电（折线，不用 emoji）
-      ctx.save();
-      ctx.strokeStyle = hexA(th.amber, 0.95);
-      ctx.lineWidth = 1.8; ctx.lineJoin = "round"; ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(cx + 2.5, cy - 9); ctx.lineTo(cx - 3.5, cy + 0.5); ctx.lineTo(cx + 1.5, cy + 0.5);
-      ctx.lineTo(cx - 2.5, cy + 9);
-      ctx.stroke();
-      ctx.restore();
-    } else if (st.resolved) {
-      // 已裁决：核心两侧标出胜者与旧说法
-      const yy = cy;
-      const lx = cx - R * 1.62, rx2 = cx + R * 1.62;
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath(); ctx.moveTo(lx, yy); ctx.lineTo(rx2, yy);
-      ctx.strokeStyle = hexA(th.core, 0.45); ctx.lineWidth = 1.2; ctx.stroke();
-      ctx.setLineDash([]);
-      [[lx, "3000", "旧说法", true], [rx2, String(st.winner || "8000"), "采信", false]].forEach(([x, val, who, old]) => {
-        ctx.beginPath();
-        if (old) ctx.setLineDash([3, 3]);
-        ctx.arc(x, yy, 16, 0, Math.PI * 2);
-        ctx.fillStyle = old ? hexA(th.muted, 0.12) : hexA(th.core, 0.2); ctx.fill();
-        ctx.strokeStyle = old ? hexA(th.muted, 0.6) : hexA(th.core, 0.95); ctx.lineWidth = 1.5; ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.font = '700 12px "Noto Serif SC", "Songti SC", SimSun, serif';
-        ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.fillStyle = old ? th.muted : th.core;
-        ctx.fillText(val, x, yy + 0.5);
-        ctx.font = '600 9px "Noto Sans SC", "PingFang SC", sans-serif';
-        ctx.fillStyle = th.muted;
-        ctx.fillText(who, x, yy + 28);
-      });
-    }
-  }
-
-  function hexA(hex, a) {
+  function hexA2(hex, a) {
     const h = String(hex || "#000000").replace("#", "");
     const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h, 16);
     const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
     return "rgba(" + r + "," + g + "," + b + "," + a + ")";
   }
+  function rand(a, b) { return a + Math.random() * (b - a); }
 
+  /* ---------- 全屏深空背景 ---------- */
+  function initCosmos() {
+    const c = $("#cosmos");
+    if (!c) return;
+    cosmos.canvas = c; cosmos.ctx = c.getContext("2d");
+    cosmos.reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    resizeCosmos();
+    window.addEventListener("resize", () => { resizeCosmos(); drawCosmos(); });
+    window.addEventListener("pointermove", (ev) => {
+      const now = performance.now();
+      if (cosmos.mouse.t && now - cosmos.mouse.t < 60) return;
+      cosmos.mouse.t = now;
+      const dx = ev.clientX - cosmos.mouse.x, dy = ev.clientY - cosmos.mouse.y;
+      cosmos.mouse.vx = dx; cosmos.mouse.vy = dy;
+      cosmos.mouse.x = ev.clientX; cosmos.mouse.y = ev.clientY;
+      cosmos.mouse.inside = true; cosmos.mouse.active = true;
+    }, { passive: true });
+    window.addEventListener("pointerdown", () => { cosmos.mouse.burst = 1; });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) cancelAnimationFrame(cosmos.raf);
+      else if (!cosmos.reduced) startCosmos();
+    });
+    startCosmos();
+  }
+  function resizeCosmos() {
+    const c = cosmos.canvas; if (!c) return;
+    const dpr = Math.min(1.6, window.devicePixelRatio || 1);
+    cosmos.w = window.innerWidth; cosmos.h = window.innerHeight; cosmos.dpr = dpr;
+    c.width = Math.round(cosmos.w * dpr); c.height = Math.round(cosmos.h * dpr);
+    c.style.width = cosmos.w + "px"; c.style.height = cosmos.h + "px";
+    cosmos.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    seedCosmos();
+  }
+  function seedCosmos() {
+    const area = cosmos.w * cosmos.h;
+    const starN = Math.round(Math.min(420, Math.max(160, area / 5200)));
+    cosmos.stars = Array.from({ length: starN }, () => ({
+      x: Math.random() * cosmos.w, y: Math.random() * cosmos.h,
+      r: rand(0.35, 1.5), a: rand(0.12, 0.78), tw: rand(0.4, 1.8), ph: rand(0, 6.28),
+      vx: rand(-0.05, 0.05), vy: rand(-0.05, 0.05), col: Math.random() < 0.16 ? "#cfd6ff" : (Math.random() < 0.1 ? "#ffd9b8" : "#e8f0ff"),
+    }));
+    const dustN = Math.round(Math.min(240, Math.max(70, area / 9000)));
+    cosmos.dust = Array.from({ length: dustN }, () => ({
+      x: Math.random() * cosmos.w, y: Math.random() * cosmos.h,
+      r: rand(0.6, 2.1), a: rand(0.05, 0.22), vx: rand(-0.12, 0.12), vy: rand(-0.2, -0.02),
+      hue: Math.random() < 0.5 ? "120,150,255" : (Math.random() < 0.5 ? "80,200,180" : "150,110,220"),
+      ox: 0, oy: 0, vx0: 0, vy0: 0,
+    }));
+  }
+  function startCosmos() {
+    if (!cosmos.canvas || cosmos.running) return;
+    cosmos.running = true;
+    const loop = () => {
+      if (!cosmos.visible || document.hidden) { cosmos.running = false; return; }
+      if (!cosmos.reduced) cosmos.t += 0.016;
+      drawCosmos();
+      cosmos.raf = requestAnimationFrame(loop);
+    };
+    cosmos.raf = requestAnimationFrame(loop);
+  }
+  function drawCosmos() {
+    const ctx = cosmos.ctx; if (!ctx) return;
+    const W = cosmos.w, H = cosmos.h, t = cosmos.t;
+    const open = sceneState().open, done = sceneState().resolved;
+    ctx.clearRect(0, 0, W, H);
+    const m = cosmos.mouse;
+
+    // 星云雾：几团很淡的径向渐变，极慢漂移（不抢正文）
+    const neb = open ? ["rgba(232,150,60,", "rgba(170,90,50,"] : (done ? ["rgba(90,200,170,", "rgba(70,140,130,"] : ["rgba(70,110,230,", "rgba(90,60,180,"]);
+    const blobs = [
+      { x: W * 0.78 + Math.sin(t * 0.12) * 60, y: H * 0.18 + Math.cos(t * 0.1) * 40, r: Math.max(W, H) * 0.55, c: open ? neb[0] : neb[0], a: 0.10 },
+      { x: W * 0.12 + Math.cos(t * 0.09) * 50, y: H * 0.72 + Math.sin(t * 0.11) * 50, r: Math.max(W, H) * 0.6, c: neb[1], a: 0.09 },
+      { x: W * 0.55 + Math.sin(t * 0.07) * 80, y: H * 0.55 + Math.cos(t * 0.13) * 60, r: Math.max(W, H) * 0.45, c: neb[0], a: 0.06 },
+    ];
+    ctx.globalCompositeOperation = "lighter";
+    blobs.forEach((b) => {
+      const g = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.r);
+      g.addColorStop(0, b.c + b.a + ")"); g.addColorStop(0.55, b.c + (b.a * 0.45) + ")"); g.addColorStop(1, b.c + "0)");
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    });
+    ctx.globalCompositeOperation = "source-over";
+
+    // 星点：闪烁 + 极慢漂移
+    cosmos.stars.forEach((st) => {
+      const tw = 0.55 + 0.45 * Math.sin(t * st.tw + st.ph);
+      st.x += st.vx; st.y += st.vy;
+      if (st.x < -4) st.x = W + 4; if (st.x > W + 4) st.x = -4;
+      if (st.y < -4) st.y = H + 4; if (st.y > H + 4) st.y = -4;
+      ctx.globalAlpha = st.a * tw;
+      ctx.fillStyle = st.col;
+      ctx.beginPath(); ctx.arc(st.x, st.y, st.r, 0, 6.283); ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+
+    // 尘粒：被鼠标像黑洞一样吸引（只有鼠标在窗口内才生效）
+    ctx.globalCompositeOperation = "lighter";
+    cosmos.dust.forEach((d) => {
+      d.x += d.vx; d.y += d.vy;
+      if (d.y < -20) { d.y = H + 20; d.x = Math.random() * W; }
+      if (d.x < -20) d.x = W + 20; if (d.x > W + 20) d.x = -20;
+      if (m.inside) {
+        const dx = m.x - d.x, dy = m.y - d.y;
+        const dist2 = dx * dx + dy * dy;
+        const R = 240;
+        if (dist2 < R * R) {
+          const k = (1 - Math.sqrt(dist2) / R) * 0.22;
+          d.vx += dx * k * 0.016; d.vy += dy * k * 0.016;
+          // 切向分量 → 绕黑洞转
+          d.vx += -dy * k * 0.030; d.vy += dx * k * 0.030;
+        }
+      }
+      if (m.burst) { d.vx *= 1.06; d.vy *= 1.06; }
+      d.vx *= 0.985; d.vy *= 0.985;
+      if (Math.abs(d.vx) < 0.01) d.vx = (Math.random() - 0.5) * 0.06;
+      if (Math.abs(d.vy) < 0.01) d.vy = -0.02 - Math.random() * 0.03;
+      ctx.globalAlpha = d.a;
+      ctx.fillStyle = "rgb(" + d.hue + ")";
+      ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, 6.283); ctx.fill();
+    });
+    m.burst = Math.max(0, (m.burst || 0) - 0.04);
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+
+    // 鼠标黑洞：一圈柔和的光环（不遮挡内容，很淡）
+    if (m.inside) {
+      const col = open ? "232,150,60" : (done ? "90,200,170" : "150,180,255");
+      const g = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, 150);
+      g.addColorStop(0, "rgba(" + col + ",0.18)");
+      g.addColorStop(0.35, "rgba(" + col + ",0.06)");
+      g.addColorStop(1, "rgba(" + col + ",0)");
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(m.x, m.y, 150, 0, 6.283); ctx.fill();
+      ctx.beginPath(); ctx.arc(m.x, m.y, 3, 0, 6.283); ctx.fillStyle = "rgba(255,255,255,.8)"; ctx.fill();
+      ctx.beginPath(); ctx.arc(m.x, m.y, 9, 0, 6.283); ctx.strokeStyle = "rgba(" + col + ",0.5)"; ctx.lineWidth = 1; ctx.stroke();
+    }
+  }
+
+  /* ---------- 核心带里的星云核心 ---------- */
+  function initCoreNebula() {
+    const c = $("#core-canvas"); if (!c) return;
+    coreNebula.canvas = c; coreNebula.ctx = c.getContext("2d");
+    coreNebula.reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    resizeCoreNebula();
+    if (window.ResizeObserver) new ResizeObserver(() => { resizeCoreNebula(); drawCoreNebula(); }).observe(c.parentElement);
+    else window.addEventListener("resize", () => { resizeCoreNebula(); drawCoreNebula(); });
+    const wrap = c.closest(".cb-scene") || c.parentElement;
+    wrap.addEventListener("pointermove", (ev) => {
+      const r = c.getBoundingClientRect();
+      coreNebula.mouse.x = ev.clientX - r.left; coreNebula.mouse.y = ev.clientY - r.top; coreNebula.mouse.active = true;
+    });
+    wrap.addEventListener("pointerleave", () => { coreNebula.mouse.active = false; });
+    if ("IntersectionObserver" in window) {
+      new IntersectionObserver((es) => {
+        coreNebula.visible = es[0].isIntersecting;
+        if (coreNebula.visible && !coreNebula.reduced) startCoreNebula(); else cancelAnimationFrame(coreNebula.raf);
+      }, { threshold: 0.05 }).observe(c.parentElement);
+    }
+    startCoreNebula();
+  }
+  function resizeCoreNebula() {
+    const c = coreNebula.canvas; if (!c) return;
+    const box = c.parentElement.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    coreNebula.w = Math.max(240, box.width); coreNebula.h = Math.max(160, box.height); coreNebula.dpr = dpr;
+    c.width = Math.round(coreNebula.w * dpr); c.height = Math.round(coreNebula.h * dpr);
+    c.style.width = coreNebula.w + "px"; c.style.height = coreNebula.h + "px";
+    coreNebula.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    seedCoreNebula();
+  }
+  function seedCoreNebula() {
+    const W = coreNebula.w, H = coreNebula.h;
+    const cx = W * 0.5, cy = H * 0.5;
+    const N = 720;
+    coreNebula.pts = Array.from({ length: N }, (_, i) => {
+      // 两条旋臂 + 核心密、边缘疏
+      const arm = i % 2;
+      const ang0 = (i / N) * Math.PI * 2 + arm * Math.PI;
+      const rad = Math.pow(Math.random(), 0.62) * Math.min(W, H) * 0.46;
+      const swirl = rad / Math.max(W, H) * 5.2;
+      return {
+        ang: ang0 + swirl, rad, r0: rand(0.5, 1.7),
+        sp: rand(0.05, 0.16) * (1 + 0.4 / (rad + 6)),
+        a: rand(0.25, 0.85), ph: rand(0, 6.28),
+        ox: 0, oy: 0, vx: 0, vy: 0,
+        col: Math.random() < 0.55 ? "120,160,255" : (Math.random() < 0.5 ? "170,130,255" : "120,230,210"),
+      };
+    });
+    // 三颗 Agent 亮星：绕核心公转
+    coreNebula.stars = [
+      { id: "researcher", glyph: "研", ang: 0.6, rad: 0.30, sp: 0.55, col: "#5fd0b0", r: 10 },
+      { id: "pm", glyph: "产", ang: 2.7, rad: 0.38, sp: 0.42, col: "#6aa8e8", r: 11 },
+      { id: "writer", glyph: "写", ang: 4.6, rad: 0.26, sp: 0.66, col: "#e8b06a", r: 10 },
+    ];
+  }
+  function startCoreNebula() {
+    if (!coreNebula.canvas || coreNebula.running) return;
+    coreNebula.running = true;
+    const loop = () => {
+      if (!coreNebula.visible || document.hidden) { coreNebula.running = false; return; }
+      if (!coreNebula.reduced) coreNebula.t += 0.016;
+      drawCoreNebula();
+      coreNebula.raf = requestAnimationFrame(loop);
+    };
+    coreNebula.raf = requestAnimationFrame(loop);
+  }
+  function drawCoreNebula() {
+    const ctx = coreNebula.ctx; if (!ctx) return;
+    const W = coreNebula.w, H = coreNebula.h, t = coreNebula.t;
+    const st = sceneState();
+    const cx = W * 0.5, cy = H * 0.5;
+    const R = Math.min(W, H) * 0.42;
+    const m = coreNebula.mouse;
+    const open = st.open, done = st.resolved;
+    const mainCol = open ? "#f0a03c" : (done ? "#5fd0b0" : "#8fa8ff");
+    ctx.clearRect(0, 0, W, H);
+
+    // 核心星云底光
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 1.5);
+    const rgbMain = hexA2(mainCol, 1).replace("rgba(", "").split(",").slice(0, 3).join(",");
+    g.addColorStop(0, "rgba(" + rgbMain + "," + (open ? 0.34 : 0.30) + ")");
+    g.addColorStop(0.4, "rgba(" + rgbMain + ",0.12)");
+    g.addColorStop(1, "rgba(" + rgbMain + ",0)");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+    // 外圈旋臂尘带（椭圆弧）
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(t * 0.12);
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, R * (0.78 + i * 0.17), R * (0.26 + i * 0.07), i * 0.5, 0, 6.283);
+      ctx.strokeStyle = "rgba(" + rgbMain + "," + (0.10 - i * 0.025) + ")";
+      ctx.lineWidth = 1; ctx.stroke();
+    }
+    ctx.restore();
+
+    // 粒子：旋臂旋转 + 鼠标吸引（黑洞）+ 冲突时被撕开
+    ctx.globalCompositeOperation = "lighter";
+    const pulse = open ? 0.5 + 0.5 * Math.sin(t * 4.2) : 0;
+    coreNebula.pts.forEach((p) => {
+      p.ang += p.sp * 0.016;
+      let rad = p.rad;
+      // 冲突：沿一条斜线撕开（上下两半向两侧推）
+      let sx = 0, sy = 0;
+      if (open) {
+        const side = Math.sin(p.ang) > 0 ? 1 : -1;
+        sx = side * (10 + 8 * pulse); sy = -side * 10;
+      }
+      let x = cx + Math.cos(p.ang) * rad + sx + p.ox;
+      let y = cy + Math.sin(p.ang) * rad * 0.72 + sy + p.oy;
+      // 鼠标吸引
+      if (m.active) {
+        const dx = m.x - x, dy = m.y - y, d2 = dx * dx + dy * dy;
+        const Rr = 110;
+        if (d2 < Rr * Rr) {
+          const k = (1 - Math.sqrt(d2) / Rr) * 0.6;
+          p.vx += dx * k * 0.05; p.vy += dy * k * 0.05;
+          p.vx += -dy * k * 0.08; p.vy += dx * k * 0.08;
+        }
+      }
+      p.vx *= 0.9; p.vy *= 0.9;
+      p.ox += p.vx * 0.4; p.oy += p.vy * 0.4;
+      p.ox *= 0.94; p.oy *= 0.94;
+      const alpha = p.a * (0.55 + 0.45 * Math.sin(t * 1.5 + p.ph));
+      const col = open ? (Math.random() < 0.001 ? "#ffd894" : p.col) : p.col;
+      ctx.fillStyle = open ? "rgba(240,160,60," + alpha + ")" : (done ? "rgba(120,225,195," + alpha + ")" : "rgba(" + p.col + "," + alpha + ")");
+      ctx.beginPath(); ctx.arc(x, y, p.r0 * (open ? 1.15 : 1), 0, 6.283); ctx.fill();
+    });
+    ctx.globalCompositeOperation = "source-over";
+
+    // 中心亮核（随状态呼吸）
+    const coreR = open ? R * 0.11 : (done ? R * 0.16 : R * 0.11);
+    for (let i = 3; i >= 1; i--) {
+      ctx.beginPath(); ctx.arc(cx, cy, coreR * i * 1.6, 0, 6.283);
+      ctx.fillStyle = "rgba(" + rgbMain + "," + (open ? 0.10 : 0.14) / i + ")"; ctx.fill();
+    }
+    ctx.beginPath(); ctx.arc(cx, cy, coreR, 0, 6.283); ctx.fillStyle = "rgba(255,255,255,.92)"; ctx.fill();
+
+    // 三颗 Agent 亮星（沿椭圆公转 + 连线到核心）
+    coreNebula.stars.forEach((s) => {
+      s.ang += s.sp * 0.016;
+      const orbitK = (open || done) ? 0.46 : 1;
+      const x = cx + Math.cos(s.ang) * R * (0.72 + s.rad) * orbitK, y = cy + Math.sin(s.ang) * R * (0.46 + s.rad * 0.8) * orbitK;
+      const grd = ctx.createLinearGradient(x, y, cx, cy);
+      grd.addColorStop(0, hexA2(s.col, 0.55)); grd.addColorStop(1, hexA2(s.col, 0.04));
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(cx, cy); ctx.strokeStyle = grd; ctx.lineWidth = 1; ctx.stroke();
+      // 光点沿线流
+      const f = (t * 0.5 + s.ang) % 1;
+      ctx.beginPath(); ctx.arc(x + (cx - x) * f, y + (cy - y) * f, 1.6, 0, 6.283); ctx.fillStyle = hexA2(s.col, 0.9); ctx.fill();
+      // 星体：外辉 + 脉冲环
+      const halo = ctx.createRadialGradient(x, y, 0, x, y, s.r * 3.0);
+      halo.addColorStop(0, hexA2(s.col, 0.5)); halo.addColorStop(0.5, hexA2(s.col, 0.14)); halo.addColorStop(1, hexA2(s.col, 0));
+      ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(x, y, s.r * 3.0, 0, 6.283); ctx.fill();
+      const ringP = (t * 0.45 + s.ang) % 1;
+      ctx.beginPath(); ctx.arc(x, y, s.r * (1.2 + ringP * 2.0), 0, 6.283);
+      ctx.strokeStyle = hexA2(s.col, 0.4 * (1 - ringP)); ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.beginPath(); ctx.arc(x, y, s.r, 0, 6.283); ctx.fillStyle = s.col; ctx.fill();
+      ctx.beginPath(); ctx.arc(x - s.r * 0.3, y - s.r * 0.3, s.r * 0.35, 0, 6.283); ctx.fillStyle = "rgba(255,255,255,.85)"; ctx.fill();
+      ctx.font = "700 " + Math.round(s.r * 1.05) + "px 'Noto Serif SC','Songti SC',SimSun,serif";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = "#0b1310"; ctx.fillText(s.glyph, x, y + 0.5);
+      // 标签（加暗底描边，避免与星云粒子重叠看不清）
+      ctx.font = "700 " + ((open || done) ? 9 : 10) + "px 'Noto Sans SC','PingFang SC',sans-serif";
+      ctx.lineWidth = 3; ctx.strokeStyle = "rgba(5,8,18,.85)"; ctx.lineJoin = "round";
+      ctx.strokeText(({ researcher: "调研", pm: "产品", writer: "写作" })[s.id], x, y + s.r + 14);
+      ctx.fillStyle = "rgba(232,240,255,.95)";
+      ctx.fillText(({ researcher: "调研", pm: "产品", writer: "写作" })[s.id], x, y + s.r + 14);
+    });
+
+    // 冲突：两侧 3000 / 8000；已裁决：旧说法变暗 + 胜者亮起
+    const chip = (x, y, val, who, on, col, dim) => {
+      ctx.beginPath(); ctx.arc(x, y, 17, 0, 6.283);
+      ctx.fillStyle = hexA2(col, on ? 0.30 : 0.10); ctx.fill();
+      ctx.strokeStyle = hexA2(col, dim ? 0.35 : 0.95); ctx.lineWidth = 1.5;
+      if (dim) ctx.setLineDash([3, 3]);
+      ctx.stroke(); ctx.setLineDash([]);
+      ctx.font = "700 12px 'Noto Serif SC','Songti SC',SimSun,serif";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = dim ? "rgba(200,210,225,.45)" : hexA2(col, 1);
+      ctx.fillText(val, x, y + 0.5);
+      ctx.font = "700 9px 'Noto Sans SC','PingFang SC',sans-serif";
+      ctx.lineWidth = 3; ctx.strokeStyle = "rgba(5,8,18,.85)"; ctx.lineJoin = "round";
+      ctx.strokeText(who, x, y + 27);
+      ctx.fillStyle = dim ? "rgba(200,210,225,.4)" : "rgba(220,228,245,.85)";
+      ctx.fillText(who, x, y + 27);
+    };
+    if (open) {
+      const lx = cx - R * 0.98, rx2 = cx + R * 0.98;
+      ctx.beginPath(); ctx.moveTo(lx + 19, cy); ctx.lineTo(rx2 - 19, cy);
+      ctx.strokeStyle = hexA2("#f0a03c", 0.65); ctx.lineWidth = 1.2; ctx.setLineDash([4, 4]); ctx.stroke(); ctx.setLineDash([]);
+      chip(lx, cy, "3000", "调研说法", false, "#f0a03c", false);
+      chip(rx2, cy, "8000", "评审会", true, "#ffd894", false);
+    } else if (done) {
+      chip(cx - R * 0.98, cy, "3000", "旧说法", false, "#8fa0b4", true);
+      chip(cx + R * 0.98, cy, String(st.winner || "8000"), "采信", true, "#5fd0b0", false);
+    }
+  }
+
+  function sceneState() {
+    return cosmos.state || { step: 0, open: false, resolved: false, winner: null };
+  }
   function syncScene() {
-    const d = state.data;
-    if (!d) return;
+    const d = state.data; if (!d) return;
     const conf = currentConflict();
-    scene3d.state = {
+    const st = {
       step: d.step,
       open: !!(conf && !conf.resolved),
       resolved: !!(conf && conf.resolved),
       winner: conf && conf.resolved ? conf.resolved.winner : null,
     };
+    cosmos.state = st;
     const band = $("#core-band");
     if (band) {
-      band.classList.toggle("is-conflict", scene3d.state.open);
-      band.classList.toggle("is-resolved", scene3d.state.resolved);
+      band.classList.toggle("is-conflict", st.open);
+      band.classList.toggle("is-resolved", st.resolved);
     }
     const pills = $("#cb-pills");
     if (pills) {
@@ -2194,17 +2247,16 @@
         (sm.open_conflicts ? '<span class="cb-pill is-amber"><b>' + sm.open_conflicts + "</b> 个待裁决冲突</span>" : "") +
         (sm.resolved_conflicts ? '<span class="cb-pill is-moss"><b>' + sm.resolved_conflicts + "</b> 个已裁决</span>" : "");
     }
-    drawScene();
+    drawCoreNebula(); drawCosmos();
   }
 
-  /* 卡片 3D 倾斜（pointer 跟随，只作用于记忆网络三列与冲突说法卡） */
+  /* 卡片 3D 倾斜（pointer 跟随，作用于记忆网络三列与冲突说法卡） */
   function bindTilt() {
-    const els = $$(".net-board .agent-node, .claim");
-    els.forEach((el) => {
+    $$(".net-board .agent-node, .claim").forEach((el) => {
       if (el._tiltBound) return;
       el._tiltBound = true;
       el.addEventListener("pointermove", (ev) => {
-        if (scene3d.reduced) return;
+        if (cosmos.reduced) return;
         const r = el.getBoundingClientRect();
         const px = (ev.clientX - r.left) / r.width - 0.5;
         const py = (ev.clientY - r.top) / r.height - 0.5;
@@ -2215,8 +2267,9 @@
   }
 
   /* ---------- 启动 ---------- */
-  initTheme();
-  initScene();
+  initMotion();
+  initCosmos();
+  initCoreNebula();
   refresh().then(() => { state.firstPaint = false; }).catch((e) => {
     $("#view").innerHTML = '<div class="empty-state"><div class="es-ico">!</div><h3>加载失败</h3><p>' + esc(e.message || "未知错误") + "</p></div>";
   });

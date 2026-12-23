@@ -127,7 +127,7 @@
     });
     window.addEventListener('pointermove', function (ev) {
       mouseSX = ev.clientX; mouseSY = ev.clientY; mouseOn = true;
-      if (bh) bh.setPointer((ev.clientX / window.innerWidth) * 2 - 1, (ev.clientY / window.innerHeight) * 2 - 1);
+      if (bh) bh.setPointer((ev.clientX / window.innerWidth) * 2 - 1, (ev.clientY / window.innerHeight) * 2 - 1);/* 灵敏度在渲染器里已调低 */
     }, { passive: true });
     window.addEventListener('pointerleave', function () { mouseOn = false; });
     document.addEventListener('mouseleave', function () { mouseOn = false; });
@@ -388,12 +388,14 @@
   }
 
   /* ---------------- 轨道场景：按作者分扇区，整圈缓慢公转 ---------------- */
-  var W_ORBIT = 0.011;                 // 全局角速度（rad/s）：整圈约 9.5 分钟，慢而稳
+  var W_ORBIT = 0.0072;                // 全局角速度（rad/s）：整圈约 14.5 分钟，很慢很稳
+  var ORBIT_SCALE = 1.38;              // 轨道整体外扩：三环 = 阴影半径的 1.79 / 2.10 / 2.42 倍
   var D2R = Math.PI / 180;
   var K_RING = [1.30, 1.52, 1.75];
   var FLAT_RING = [0.90, 0.94, 1.0];
+  var AGENT_TILT = { researcher: -0.16, pm: 0.10, writer: 0.22 };  // 三颗行星各自的小倾角（-0.3..0.3）
   var CLAIM_BASE = [238, 302];         // 冲突说法钉扎角（黑洞正上方两侧，避开阴影与顶栏）
-  var CLAIM_K = 1.0;                   // 说法节点与事实同环
+  var CLAIM_K = 0.545;                 // 说法节点在事实环内侧（1.38*0.545*1.52≈1.14x 阴影半径，钉扎在黑洞正上方）
 
   function normAng(x) {
     while (x > Math.PI) x -= Math.PI * 2;
@@ -429,9 +431,9 @@
     var specs = [];
     ['researcher', 'pm', 'writer'].forEach(function (id) {
       specs.push({
-        type: 'agent', id: 'agent-' + id, agent: id, ring: 0, w: W_ORBIT, r: 19,
+        type: 'agent', id: 'agent-' + id, agent: id, ring: 0, w: W_ORBIT, r: 32,
         color: agColor(id), glyph: (S.agents[id] && S.agents[id].glyph) || AGENT_SHORT[id][0],
-        base: AGENT_BASE[id] * D2R
+        tilt: AGENT_TILT[id], base: AGENT_BASE[id] * D2R
       });
     });
 
@@ -447,7 +449,7 @@
         var live = !f.preset;
         specs.push({
           type: 'fact', id: 'fact-' + f.fact_key, agent: aid, ring: 1, w: W_ORBIT,
-          r: live ? 6.2 : 4.6, color: agColor(aid), label: live ? claimText(f) : '',
+          r: live ? 8.0 : 5.2, color: agColor(aid), label: live ? claimText(f) : '',
           live: live, fact: f, status: f.status || 'active',
           base: sectorAngle(aid, i, list.length, 1.08)
         });
@@ -458,7 +460,7 @@
       conflictFact.claims.forEach(function (c, i) {
         specs.push({
           type: 'claim', id: 'claim-' + i, agent: c.agent_id, ring: 1, w: 0, conflict: true,
-          kBase: CLAIM_K, r: 11, color: agColor(c.agent_id), label: c.claim, claim: c,
+          kBase: CLAIM_K, r: 13, color: agColor(c.agent_id), label: c.claim, claim: c,
           fact_key: conflictFact.fact_key, base: CLAIM_BASE[i] * D2R
         });
       });
@@ -468,7 +470,7 @@
       var items = (S.private[aid] || {}).items || [];
       items.forEach(function (it, i) {
         specs.push({
-          type: 'private', id: 'priv-' + it.id, agent: aid, ring: 2, w: W_ORBIT, r: 4,
+          type: 'private', id: 'priv-' + it.id, agent: aid, ring: 2, w: W_ORBIT, r: 6,
           color: agColor(aid), item: it, base: sectorAngle(aid, i, items.length, 0.60)
         });
       });
@@ -491,19 +493,42 @@
           : '私有草稿 · 仅 ' + agName(n.agent) + ' 可读';
     g.setAttribute('aria-label', title);
     var shapes = '', texts = '';
+    var col = n.color;
+    var r = n.r;
     if (n.type === 'agent') {
-      shapes = '<circle class="halo" r="' + (n.r + 10) + '" fill="' + n.color + '" opacity=".16"></circle>' +
-        '<circle class="core" r="' + n.r + '" fill="#0a0e1a" stroke="' + n.color + '" stroke-width="1.6"></circle>';
-      texts = '<text class="glyph" text-anchor="middle" dy="5.5" font-size="15">' + esc(n.glyph) + '</text>' +
-        '<text class="lbl" text-anchor="middle" y="' + (n.r + 15) + '">' + esc(AGENT_SHORT[n.agent]) + '</text>';
+      // 行星：受光球体（径向渐变高光） + 边缘暗角 + 晨昏线阴影 + 大气辉光 + 倾斜行星环
+      var pr = r;
+      shapes =
+        '<circle class="halo" cx="0" cy="0" r="' + (pr + 20) + '" fill="' + col + '" opacity=".13"></circle>' +
+        '<ellipse class="pring" cx="0" cy="0" rx="' + (pr * 1.92) + '" ry="' + (pr * 0.58) + '" fill="none" stroke="' + col + '" stroke-width="2" opacity=".62" transform="rotate(-24)"></ellipse>' +
+        '<ellipse class="pring pring-thin" cx="0" cy="0" rx="' + (pr * 2.22) + '" ry="' + (pr * 0.68) + '" fill="none" stroke="' + col + '" stroke-width=".9" opacity=".30" transform="rotate(-24)"></ellipse>' +
+        '<circle class="core" cx="0" cy="0" r="' + pr + '" fill="url(#pg-' + n.agent + ')" stroke="' + col + '" stroke-width="1.1"></circle>' +
+        // 表面经纬淡纹（裁剪进球体，极淡，只给球面一点质感）
+        '<g clip-path="url(#pc-' + n.agent + ')">' +
+          '<ellipse class="pmerid" cx="0" cy="0" rx="' + (pr * 0.42) + '" ry="' + (pr * 1.02) + '" fill="none" stroke="#fff" stroke-width=".7" opacity=".16"></ellipse>' +
+          '<ellipse class="pmerid" cx="0" cy="0" rx="' + (pr * 0.78) + '" ry="' + (pr * 1.02) + '" fill="none" stroke="#fff" stroke-width=".6" opacity=".10"></ellipse>' +
+        '</g>' +
+        '<circle class="pspec" cx="' + (-pr * 0.33) + '" cy="' + (-pr * 0.36) + '" r="' + (pr * 0.26) + '" fill="#fff" opacity=".62"></circle>';
+      texts = '<text class="glyph" text-anchor="middle" dy="7.5" font-size="20">' + esc(n.glyph) + '</text>' +
+        '<text class="lbl" text-anchor="middle" y="' + (r + 24) + '">' + esc(AGENT_SHORT[n.agent]) + '</text>';
     } else if (n.type === 'private') {
-      shapes = '<circle class="core" r="' + n.r + '" fill="' + n.color + '" fill-opacity=".28" stroke="' + n.color + '" stroke-width="1" stroke-dasharray="2 2"></circle>';
+      // 私有草稿：暗色小卫星（虚线环 + 暗芯）
+      shapes =
+        '<circle class="halo" cx="0" cy="0" r="' + (r + 7) + '" fill="' + col + '" opacity=".10"></circle>' +
+        '<ellipse cx="0" cy="0" rx="' + (r * 1.8) + '" ry="' + (r * 0.55) + '" fill="none" stroke="' + col + '" stroke-width="1" stroke-dasharray="3 3" opacity=".55" transform="rotate(-24)"></ellipse>' +
+        '<circle class="core" cx="0" cy="0" r="' + r + '" fill="#0b1020" stroke="' + col + '" stroke-width="1.2" stroke-dasharray="2 2.5" opacity=".9"></circle>' +
+        '<circle cx="' + (-r * 0.28) + '" cy="' + (-r * 0.28) + '" r="' + (r * 0.38) + '" fill="' + col + '" opacity=".5"></circle>';
     } else {
-      shapes = '<circle class="halo" r="' + (n.r + 5) + '" fill="' + n.color + '"></circle>' +
-        '<circle class="core" r="' + n.r + '" fill="' + n.color + '" stroke="rgba(5,7,15,.9)" stroke-width="1.4"></circle>';
-      if (n.label) texts = '<text class="lbl' + (n.type === 'claim' ? ' big' : '') + '" text-anchor="middle" y="' + (n.r + 13) + '">' + esc(n.label) + '</text>';
+      // 小行星：受光球体 —— 径向高光渐变 + 背光面暗弧 + 外光晕 + 赤道细环
+      var rr = r;
+      shapes =
+        '<circle class="halo" cx="0" cy="0" r="' + (rr + 6) + '" fill="' + col + '" opacity=".20"></circle>' +
+        '<circle class="core" cx="0" cy="0" r="' + rr + '" fill="url(#ag-' + n.agent + ')"></circle>' +
+        '<circle cx="' + (-rr * 0.30) + '" cy="' + (-rr * 0.32) + '" r="' + (rr * 0.34) + '" fill="#fff" opacity=".70"></circle>' +
+        (n.type === 'claim' ? '<circle cx="0" cy="0" r="' + (rr + 3) + '" fill="none" stroke="' + col + '" stroke-width="1.2" opacity=".7"></circle>' : '') +
+        '<circle cx="0" cy="0" r="' + rr + '" fill="none" stroke="rgba(5,7,15,.55)" stroke-width="1"></circle>';
+      if (n.label) texts = '<text class="lbl' + (n.type === 'claim' ? ' big' : '') + '" text-anchor="middle" y="' + (rr + 15) + '">' + esc(n.label) + '</text>';
     }
-    // tail = 被拖拽时的拖尾；dfm = 只包图形，做潮汐形变时不拉伸文字
     g.innerHTML = '<line class="tail" x1="0" y1="0" x2="0" y2="0"></line><g class="dfm">' + shapes + '</g>' + texts;
     n.dfm = g.querySelector('.dfm');
     n.tail = g.querySelector('.tail');
@@ -515,11 +540,45 @@
     n.el = g;
   }
 
+  // 行星用的 SVG 渐变/裁剪定义（放在 <defs> 里，全局共用）
+  function ensureDefs() {
+    var svg = $('#orbits');
+    if (orbit.defs && orbit.defs.parentNode === svg) return;
+    var defs = document.createElementNS(SVGNS, 'defs');
+    var html = '';
+    ['researcher', 'pm', 'writer'].forEach(function (id) {
+      var c = agColor(id);
+      html += '<radialGradient id="pg-' + id + '" cx="36%" cy="32%" r="70%">' +
+        '<stop offset="0%" stop-color="' + c + '" stop-opacity="1"/>' +
+        '<stop offset="55%" stop-color="' + c + '" stop-opacity=".95"/>' +
+        '<stop offset="82%" stop-color="' + c + '" stop-opacity=".62"/>' +
+        '<stop offset="100%" stop-color="#04060e" stop-opacity=".88"/>' +
+        '</radialGradient>';
+      html += '<radialGradient id="pt-' + id + '" cx="50%" cy="50%" r="50%">' +
+        '<stop offset="0%" stop-color="#04060e" stop-opacity="0"/>' +
+        '<stop offset="52%" stop-color="#04060e" stop-opacity=".10"/>' +
+        '<stop offset="100%" stop-color="#04060e" stop-opacity=".82"/>' +
+        '</radialGradient>';
+      html += '<radialGradient id="ag-' + id + '" cx="35%" cy="32%" r="72%">' +
+        '<stop offset="0%" stop-color="#ffffff" stop-opacity=".55"/>' +
+        '<stop offset="22%" stop-color="' + c + '" stop-opacity="1"/>' +
+        '<stop offset="70%" stop-color="' + c + '" stop-opacity=".85"/>' +
+        '<stop offset="100%" stop-color="#04060e" stop-opacity=".82"/>' +
+        '</radialGradient>';
+      html += '<clipPath id="pc-' + id + '"><circle cx="0" cy="0" r="32"/></clipPath>';
+    });
+    defs.innerHTML = html;
+    svg.insertBefore(defs, svg.firstChild);
+    orbit.defs = defs;
+  }
+
   function ensureLayers() {
     var svg = $('#orbits');
     if (orbit.svg === svg && orbit.decor && orbit.decor.parentNode === svg) return;
     svg.innerHTML = '';
     orbit.svg = svg;
+    orbit.defs = null;
+    ensureDefs();
     orbit.decor = document.createElementNS(SVGNS, 'g');
     orbit.nodesG = document.createElementNS(SVGNS, 'g');
     svg.appendChild(orbit.decor);
@@ -563,6 +622,7 @@
       n.a = n.base;
       n.k = 1; n.ox = 0; n.oy = 0; n.vx = 0; n.vy = 0;
       n.pulse = 0; n.appear = 0; n.dying = 0; n.die = 0; n.sx = 0; n.sy = 0;
+      n.ph = hash(n.id + 'ph') * Math.PI * 2;
       if (n.type === 'fact') { n.a = pickAngle(n.agent, n.ring, n.base); n.pulse = 1; }
       if (n.type === 'claim') {
         // 说法节点从 budget 事实节点的位置分裂出来，沿最短路径缓缓滑到钉扎位
@@ -651,7 +711,7 @@
       mpy += (mouseSY - mpy) * mf;
     }
     var step = Math.min(1.6, dt * 60);
-    var R = 175;   // 鼠标引力半径（px）
+    var R = 150;   // 鼠标引力半径（px，调低灵敏度）
     for (var i = orbit.items.length - 1; i >= 0; i--) {
       var n = orbit.items[i];
       if (n.dying) {
@@ -691,8 +751,8 @@
           var d = Math.sqrt(d2);
           var w = 1 - d / R;
           w = w * w * (n.type === 'agent' ? 0.35 : 1);
-          n.vx += (dx / d) * w * 4.5 * step;
-          n.vy += (dy / d) * w * 4.5 * step;
+          n.vx += (dx / d) * w * 2.8 * step;
+          n.vy += (dy / d) * w * 2.8 * step;
         }
       }
       n.vx += (-n.ox * 0.045 - n.vx * 0.13) * step;
@@ -700,7 +760,7 @@
       n.ox += n.vx * step;
       n.oy += n.vy * step;
       var od = Math.hypot(n.ox, n.oy);
-      if (od > 56) { n.ox = n.ox / od * 56; n.oy = n.oy / od * 56; n.vx *= 0.5; n.vy *= 0.5; }
+      if (od > 42) { n.ox = n.ox / od * 42; n.oy = n.oy / od * 42; n.vx *= 0.5; n.vy *= 0.5; }
       if (Math.abs(n.ox) < 0.02 && Math.abs(n.vx) < 0.02) { n.ox = 0; n.vx = 0; }
       if (Math.abs(n.oy) < 0.02 && Math.abs(n.vy) < 0.02) { n.oy = 0; n.vy = 0; }
     }
@@ -740,7 +800,7 @@
       var sc = 0.55 + 0.45 * n.appear;
       var sx = (1 + (isAgent ? 0.06 : 0.15) * tidal + 0.26 * pk) * sc;
       var sy = (1 - (isAgent ? 0.04 : 0.09) * tidal) * sc;
-      var rad = R * K_RING[n.ring] * (n.kBase || 1) * k * radial;
+      var rad = R * ORBIT_SCALE * K_RING[n.ring] * (n.kBase || 1) * k * radial;
       var x = cx + Math.cos(a) * rad + n.ox;
       var y = cy + Math.sin(a) * rad * FLAT_RING[n.ring] + n.oy;
       n.sx = x; n.sy = y;
@@ -750,7 +810,22 @@
       n.el.setAttribute('transform', 'translate(' + x.toFixed(1) + ',' + y.toFixed(1) + ')');
       if (n.dfm) {
         var deg = Math.atan2(y - cy, x - cx) * 180 / Math.PI;
-        n.dfm.setAttribute('transform', 'rotate(' + deg.toFixed(1) + ') scale(' + sx.toFixed(3) + ',' + sy.toFixed(3) + ') rotate(' + (-deg).toFixed(1) + ')');
+        if (isAgent) {
+          // 行星：朝黑洞潮汐方向略微拉长 + 按各自倾角偏转（轨道略有倾斜，不呆板）
+          var spin = (orbitT * 26 + n.ph * 30) % 360;
+          var tilt = 0;
+          if (n.tilt) {
+            tilt = n.tilt * 180 / Math.PI * Math.sin(a + n.ph);
+          }
+          n.dfm.setAttribute('transform', 'rotate(' + (deg * 0.35 + tilt).toFixed(1) + ') scale(' + sx.toFixed(3) + ',' + sy.toFixed(3) + ')');
+        } else {
+          n.dfm.setAttribute('transform', 'rotate(' + deg.toFixed(1) + ') scale(' + sx.toFixed(3) + ',' + sy.toFixed(3) + ') rotate(' + (-deg).toFixed(1) + ')');
+        }
+      }
+      if (isAgent && n.el) {
+        var rings = n.el.querySelectorAll('.pring');
+        var rAng = -22 + (orbitT * 7) % 360;
+        for (var q = 0; q < rings.length; q++) rings[q].setAttribute('transform', 'rotate(' + rAng.toFixed(1) + ')');
       }
       if (n.haloEl) {
         var base = isAgent ? 0.16 + 0.5 * absorbed[n.agent] : 0.22;

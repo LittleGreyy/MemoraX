@@ -2,9 +2,10 @@
  *
  * 思路：每个像素从摄像机发一条光线，按史瓦西度规的近似测地线方程
  *   a = -1.5 · h² · r⃗ / r⁵   （rs = 1）
- * 积分 84 步；光线穿过 y=0 平面时采样吸积盘（开普勒差速 + 多普勒集束），
- * 落入 r < 1 视界即被吞掉，逃逸的光线采样程序化星空。
- * 对外只暴露 create(canvas) → { setMood, setMotion, setPointer, start, layout }。
+ * 积分 96 步；光线穿过 y=0 平面时采样吸积盘（开普勒差速、螺旋臂、多普勒集束、
+ * 自遮挡透射）；落入 r < 1 视界即被吞掉，逃逸的光线采样程序化星空。
+ * 叠加：光子环（由最近距离 rmin 计算，像素级锐利）+ 体积光晕 + 极区喷流微光。
+ * 对外：create(canvas) → { setMood, setMotion, setPointer, setMouse, start, layout }。
  */
 (function () {
   'use strict';
@@ -36,11 +37,12 @@
     'uniform vec2  uMouse;',
     'uniform float uMouseK;',
     '',
-    '#define STEPS 84',
-    'const float DISK_IN  = 1.75;',
-    'const float DISK_OUT = 4.6;',
-    'const float CAM_H    = 1.55;',
+    '#define STEPS 96',
+    'const float DISK_IN  = 1.60;',
+    'const float DISK_OUT = 5.4;',
+    'const float CAM_H    = 1.45;',
     'const float CAM_D    = 9.0;',
+    'const float DISK_SPIN = 0.55;   // 盘面自转速度系数（比之前慢，看得清）',
     '',
     'float hash21(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }',
     'float hash31(vec3 p){ p = fract(p * 0.1031); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }',
@@ -52,60 +54,78 @@
     '}',
     'float fbm(vec2 p){',
     '  float v = 0.0, a = 0.5;',
-    '  for (int i = 0; i < 4; i++) { v += a * noise(p); p = p * 2.02 + vec2(13.7, 7.1); a *= 0.5; }',
+    '  for (int i = 0; i < 5; i++) { v += a * noise(p); p = p * 2.03 + vec2(13.7, 7.1); a *= 0.5; }',
     '  return v;',
     '}',
     '',
+    // 星空：三层 + 一条淡银河带
     'vec3 starfield(vec3 d){',
     '  vec3 c = vec3(0.0);',
-    '  for (int k = 0; k < 3; k++) {',
-    '    float sc = 68.0 + float(k) * 92.0;',
+    '  for (int k = 0; k < 4; k++) {',
+    '    float sc = 60.0 + float(k) * 78.0;',
     '    vec3 q = d * sc;',
     '    vec3 id = floor(q);',
     '    vec3 f = fract(q) - 0.5;',
     '    float h = hash31(id + float(k) * 19.7);',
-    '    if (h > 0.982) {',
-    '      float s = smoothstep(0.40, 0.0, length(f));',
-    '      float tw = 0.62 + 0.38 * sin(uTime * (1.1 + h * 4.0) * uMotion + h * 40.0);',
-    '      vec3 tint = mix(vec3(0.72, 0.82, 1.0), vec3(1.0, 0.88, 0.74), hash31(id + 5.3));',
-    '      c += s * tw * (0.30 + 0.70 * hash31(id + 2.1)) * tint * (0.85 - 0.18 * float(k));',
+    '    if (h > 0.981) {',
+    '      float s = smoothstep(0.42, 0.0, length(f));',
+    '      float tw = 0.60 + 0.40 * sin(uTime * (0.8 + h * 3.0) * uMotion + h * 40.0);',
+    '      vec3 tint = mix(vec3(0.70, 0.80, 1.0), vec3(1.0, 0.86, 0.70), hash31(id + 5.3));',
+    '      c += s * tw * (0.28 + 0.72 * hash31(id + 2.1)) * tint * (0.9 - 0.17 * float(k));',
     '    }',
     '  }',
+    // 银河：沿一条倾斜大圆方向的柔光 + 细尘
+    '  float band = exp(-pow(dot(d, normalize(vec3(0.35, 0.82, -0.45))) * 2.6, 2.0));',
+    '  vec2 gq = d.xz * 2.2 + d.y * 1.3;',
+    '  float gn = fbm(gq * 3.0);',
+    '  c += band * (0.10 + 0.16 * gn) * vec3(0.35, 0.45, 0.78) * 0.55;',
     '  return c;',
     '}',
     '',
-    'vec3 diskEmission(vec3 hit, vec3 rd){',
+    // 吸积盘发光：开普勒差速 + 双螺旋臂 + 细丝；返回颜色与密度（alpha 用于自遮挡）
+    'vec4 diskEmission(vec3 hit, vec3 rd){',
     '  float r = length(hit.xz);',
     '  float t = clamp((r - DISK_IN) / (DISK_OUT - DISK_IN), 0.0, 1.0);',
     '  float ang = atan(hit.z, hit.x);',
-    '  float spin = uTime * uMotion;',
-    '  float omega = 1.35 / pow(max(r, 1.2), 1.35);',
+    '  float spin = uTime * uMotion * DISK_SPIN;',
+    // 开普勒差速：内圈转得快、外圈慢（真实盘面运动规律）
+    '  float omega = 1.55 / pow(max(r, 1.15), 1.5);',
     '  float a = ang - spin * omega;',
     '  vec2 q = vec2(cos(a), sin(a)) * r;',
     '',
-    '  float n1 = fbm(q * 1.9 + vec2(0.0, spin * 0.12));',
-    '  float n2 = fbm(vec2(r * 3.4, a * 2.6 + r * 1.2));',
-    '  float lanes = 0.5 + 0.5 * sin(r * 11.0 + n1 * 5.0 - spin * 0.8);',
-    '  float dens = 0.28 + 0.95 * n1 + 0.42 * n2 * lanes;',
+    '  float n1 = fbm(q * 1.5 + vec2(0.0, spin * 0.06));',
+    '  float n2 = fbm(vec2(r * 3.0, a * 2.2 + r * 0.8));',
+    // 双螺旋臂：两条相位相差 π 的亮带，随半径缠绕
+    '  float arm = pow(0.5 + 0.5 * cos(2.0 * (a - 1.35 * log(r + 0.6))), 3.0);',
+    '  float lanes = 0.5 + 0.5 * sin(r * 10.0 + n1 * 5.0 - spin * 0.5);',
+    '  float dens = 0.30 + 0.90 * n1 + 0.40 * n2 * lanes + 0.50 * arm * (0.4 + 0.6 * n1);',
     '',
-    '  float radial = smoothstep(DISK_IN, DISK_IN + 0.35, r) * (1.0 - smoothstep(DISK_OUT - 1.3, DISK_OUT, r));',
-    '  float inner = exp(-(r - DISK_IN) * 1.6);',
+    '  float radial = smoothstep(DISK_IN, DISK_IN + 0.30, r) * (1.0 - smoothstep(DISK_OUT - 1.8, DISK_OUT, r));',
+    '  float inner = exp(-(r - DISK_IN) * 1.5);',
+    // 盘面外侧的稀薄外缘（噪声驱动的碎屑）
+    '  float dust = smoothstep(DISK_OUT - 2.2, DISK_OUT - 0.6, r) * smoothstep(DISK_OUT, DISK_OUT - 0.4, r) * n2 * 0.6;',
+    '  dens += dust;',
     '',
-    '  vec3 hot  = vec3(0.80, 0.90, 1.00);',
-    '  vec3 mid  = vec3(1.00, 0.74, 0.44);',
-    '  vec3 cold = vec3(0.78, 0.26, 0.10);',
-    '  vec3 col = mix(hot, mid, smoothstep(0.0, 0.38, t));',
-    '  col = mix(col, cold, smoothstep(0.38, 1.0, t));',
-    '  col = mix(col, vec3(1.0, 0.86, 0.62), inner * 0.55);',
+    // 颜色：内圈炽白蓝 → 中段金橙 → 外缘暗红
+    '  vec3 hot  = vec3(0.78, 0.88, 1.00);',
+    '  vec3 mid  = vec3(1.00, 0.72, 0.40);',
+    '  vec3 cold = vec3(0.72, 0.22, 0.08);',
+    '  vec3 col = mix(hot, mid, smoothstep(0.0, 0.34, t));',
+    '  col = mix(col, cold, smoothstep(0.34, 1.0, t));',
+    '  col = mix(col, vec3(1.0, 0.88, 0.66), inner * 0.65);',
+    // 螺旋臂偏正蓝的冷光
+    '  col = mix(col, vec3(0.62, 0.80, 1.0), arm * 0.35);',
     '',
+    // 多普勒集束：左侧（朝向观测者）蓝移增亮，右侧红移偏暗
     '  vec3 vel = normalize(vec3(hit.z, 0.0, -hit.x));',
-    '  float beta = 0.52 * inversesqrt(max(r * 0.6, 1.0));',
+    '  float beta = 0.50 * inversesqrt(max(r * 0.62, 1.0));',
     '  float dop = 1.0 / max(1.0 - beta * dot(vel, -normalize(rd)), 0.25);',
-    '  col = mix(col, col * vec3(0.70, 0.86, 1.30), clamp((dop - 1.0) * 1.6, 0.0, 1.0));',
-    '  col = mix(col, col * vec3(1.15, 0.72, 0.45), clamp((1.0 - dop) * 1.4, 0.0, 1.0));',
+    '  col = mix(col, col * vec3(0.66, 0.84, 1.34), clamp((dop - 1.0) * 1.7, 0.0, 1.0));',
+    '  col = mix(col, col * vec3(1.16, 0.70, 0.42), clamp((1.0 - dop) * 1.5, 0.0, 1.0));',
     '',
-    '  float inten = dens * radial * (0.55 + 2.3 * inner) * pow(dop, 2.4);',
-    '  return col * inten;',
+    '  float inten = dens * radial * (0.50 + 2.4 * inner) * pow(dop, 2.5);',
+    '  float alpha = clamp(radial * (0.25 + 0.75 * dens) * 0.55, 0.0, 0.9);',
+    '  return vec4(col * inten, alpha);',
     '}',
     '',
     'void main(){',
@@ -114,7 +134,7 @@
     // 鼠标引力透镜：指针周围的光线被拉向指针（小黑洞式偏折）
     '  vec2 muv = (uMouse - 0.5 * uRes - uShift) / uRes.y / uZoom;',
     '  vec2 mdv = uv - muv;',
-    '  uv -= mdv * (uMouseK * 0.0028 / (dot(mdv, mdv) + 0.009));',
+    '  uv -= mdv * (uMouseK * 0.0022 / (dot(mdv, mdv) + 0.010));',
     '  vec3 ro = vec3(0.0, CAM_H, CAM_D);',
     '  vec3 fw = normalize(-ro);',
     '  vec3 rt = normalize(cross(fw, vec3(0.0, 1.0, 0.0)));',
@@ -134,8 +154,8 @@
     '    float r = sqrt(r2);',
     '    rmin = min(rmin, r);',
     '    if (r < 1.0) { captured = true; break; }',
-    '    if (r > 26.0) break;',
-    '    float dt = clamp(0.085 * r, 0.028, 0.42);',
+    '    if (r > 28.0) break;',
+    '    float dt = clamp(0.080 * r, 0.026, 0.40);',
     '    vec3 a = -1.5 * h2 * p / (r2 * r2 * r + 1e-4);',
     '    vec3 vn = v + a * dt;',
     '    vec3 pn = p + vn * dt;',
@@ -144,9 +164,9 @@
     '      vec3 hit = mix(p, pn, f);',
     '      float rr = length(hit.xz);',
     '      if (rr > DISK_IN && rr < DISK_OUT) {',
-    '        vec3 e = diskEmission(hit, vn);',
-    '        acc += trans * e * 0.62;',
-    '        trans *= 1.0 - 0.42 * smoothstep(DISK_IN, DISK_IN + 0.4, rr) * (1.0 - smoothstep(DISK_OUT - 0.8, DISK_OUT, rr));',
+    '        vec4 e = diskEmission(hit, vn);',
+    '        acc += trans * e.rgb * 0.60;',
+    '        trans *= 1.0 - e.a;',
     '      }',
     '    }',
     '    p = pn; v = vn;',
@@ -154,19 +174,29 @@
     '',
     '  vec3 col = acc;',
     '  if (!captured) {',
-    '    col += trans * (starfield(normalize(v)) + uTint * 0.010);',
+    '    col += trans * (starfield(normalize(v)) + uTint * 0.008);',
     '  }',
-    '  float ring = exp(-pow((rmin - 1.48) * 2.6, 2.0));',
-    '  col += ring * vec3(0.62, 0.78, 1.0) * (0.10 + 0.55 * uFlash);',
+    // 光子环：rmin 越接近 1.5 越亮；极细的亮线 + 外侧柔光
+    '  float ringCore = exp(-pow((rmin - 1.50) * 7.0, 2.0));',
+    '  float ringHalo = exp(-pow((rmin - 1.52) * 2.2, 2.0));',
+    '  col += ringCore * vec3(0.82, 0.90, 1.0) * (0.55 + 1.4 * uFlash) * (0.55 + 0.45 * uMotion);',
+    '  col += ringHalo * vec3(0.62, 0.76, 1.0) * (0.10 + 0.25 * uFlash);',
+    // 极区喷流微光：沿 y 轴方向（屏幕上下）的淡淡锥形光
+    '  vec2 pc = frag - 0.5 * uRes - uShift;',
+    '  float py = pc.y / uRes.y, px = abs(pc.x) / uRes.y;',
+    '  float jets = exp(-abs(px) * 26.0) * smoothstep(0.06, 0.34, abs(py)) * smoothstep(0.75, 0.42, abs(py));',
+    '  col += jets * vec3(0.45, 0.62, 1.0) * (0.06 + 0.10 * uConflict);',
     '',
-    '  col = mix(col, col * vec3(1.25, 0.78, 0.42) + vec3(0.06, 0.02, 0.0), uConflict * 0.75);',
-    '  col += uFlash * vec3(1.0, 0.86, 0.62) * 0.25 * ring;',
+    // 冲突：整体转琥珀；闪光：暖白脉冲
+    '  col = mix(col, col * vec3(1.28, 0.76, 0.40) + vec3(0.07, 0.02, 0.0), uConflict * 0.78);',
+    '  col += uFlash * vec3(1.0, 0.84, 0.60) * 0.22 * (ringCore + ringHalo);',
     '  col *= uTint;',
     '',
     '  vec2 vv = frag / uRes - 0.5;',
-    '  col *= 1.0 - dot(vv, vv) * 0.55;',
-    '  col = col / (1.0 + col * 0.55);',
-    '  col = pow(max(col, 0.0), vec3(0.92));',
+    '  col *= 1.0 - dot(vv, vv) * 0.50;',
+    // 柔和肩部压缩：保住高光层次，不至于死白
+    '  col = col / (1.0 + col * 0.42);',
+    '  col = pow(max(col, 0.0), vec3(0.90));',
     '  gl_FragColor = vec4(col, 1.0);',
     '}'
   ].join('\n');
@@ -259,7 +289,7 @@
     function layoutNow() {
       // 黑洞占比：宽屏阴影半径约屏高 1/5，节点轨道全部在阴影之外
       var isNarrow = cssW < 900;
-      zoom = isNarrow ? Math.max(0.42, Math.min(0.62, cssW / 1180)) : Math.max(0.5, Math.min(0.62, cssW / 2500));
+      zoom = isNarrow ? Math.max(0.30, Math.min(0.46, cssW / 1700)) : Math.max(0.5, Math.min(0.62, cssW / 2500));
       var shadowR = FOCAL * cssH * (SHADOW_B / CAM_D) * zoom * 0.985;
       var orbitRx = shadowR;         // 轨道基准 = 阴影半径（app.js 的 K_RING 是它的倍数）
       // 渲染坐标：uv=0 处即黑洞中心，frag = 0.5*buffer + shift；换算成 CSS 屏幕坐标
@@ -292,21 +322,21 @@
       var t = targetCenter();
       cx += (t.x - cx) * 0.10;
       cy += (t.y - cy) * 0.10;
-      pointer.x += (pointer.tx - pointer.x) * 0.06;
-      pointer.y += (pointer.ty - pointer.y) * 0.06;
-      // 视差：鼠标轻微推拉黑洞
-      tShiftX = (cx - cssW / 2) - pointer.x * 14;
-      tShiftY = (cssH / 2 - cy) + pointer.y * 9;
-      shiftX += (tShiftX - shiftX) * 0.14;
-      shiftY += (tShiftY - shiftY) * 0.14;
+      // 视差减弱：鼠标移动只让黑洞极轻微漂移
+      pointer.x += (pointer.tx - pointer.x) * 0.04;
+      pointer.y += (pointer.ty - pointer.y) * 0.04;
+      tShiftX = (cx - cssW / 2) - pointer.x * 7;
+      tShiftY = (cssH / 2 - cy) + pointer.y * 5;
+      shiftX += (tShiftX - shiftX) * 0.08;
+      shiftY += (tShiftY - shiftY) * 0.08;
 
       mood.conflict += (mood.tConflict - mood.conflict) * 0.045;
       for (var i = 0; i < 3; i++) mood.tint[i] += (mood.tTint[i] - mood.tint[i]) * 0.035;
 
-      // 鼠标引力透镜：位置平滑跟随 + 强度渐入渐出
-      mouse.cx += (mouse.tx - mouse.cx) * 0.35;
-      mouse.cy += (mouse.ty - mouse.cy) * 0.35;
-      mouse.k += (mouse.tk - mouse.k) * 0.10;
+      // 鼠标引力透镜：位置平滑跟随 + 强度渐入渐出（灵敏度调低）
+      mouse.cx += (mouse.tx - mouse.cx) * 0.16;
+      mouse.cy += (mouse.ty - mouse.cy) * 0.16;
+      mouse.k += (mouse.tk - mouse.k) * 0.06;
 
       gl.useProgram(prog);
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);

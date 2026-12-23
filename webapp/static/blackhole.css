@@ -397,7 +397,7 @@ button.chip:hover { border-color: var(--line-2); background: rgba(140, 160, 220,
   .step-rail { top: auto; bottom: 12px; }
   .step { padding: 0 10px; }
   .step .t { display: none; }
-  .core-copy { bottom: auto; top: 52%; max-width: calc(100vw - 36px); }
+  .core-copy { display: none; }
   .sheet { top: auto; bottom: 56px; left: 12px; right: 12px; width: auto; padding: 12px 14px; }
   .sheet-desc { display: none; }
   .sheet-facts { max-height: 86px; overflow: hidden; }

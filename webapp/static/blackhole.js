@@ -259,9 +259,9 @@
     function layoutNow() {
       // 黑洞占比：宽屏阴影半径约屏高 1/5，节点轨道全部在阴影之外
       var isNarrow = cssW < 900;
-      zoom = isNarrow ? Math.min(1.0, cssW / 760) : Math.max(0.5, Math.min(0.62, cssW / 2500));
+      zoom = isNarrow ? Math.max(0.42, Math.min(0.62, cssW / 1180)) : Math.max(0.5, Math.min(0.62, cssW / 2500));
       var shadowR = FOCAL * cssH * (SHADOW_B / CAM_D) * zoom * 0.985;
-      var orbitRx = shadowR * 1.52;   // 中环 = 事实环
+      var orbitRx = shadowR;         // 轨道基准 = 阴影半径（app.js 的 K_RING 是它的倍数）
       // 渲染坐标：uv=0 处即黑洞中心，frag = 0.5*buffer + shift；换算成 CSS 屏幕坐标
       var fx = 0.5 * canvas.width + shiftX * (canvas.width / cssW);
       var fy = 0.5 * canvas.height + shiftY * (canvas.width / cssW);

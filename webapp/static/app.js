@@ -30,7 +30,7 @@
   var tlValue = 1e9;
   var tlPlaying = false;
   var geo = { cx: 0, cy: 0, shadowR: 0, orbitRx: 0 };
-  var orbit = { items: [], links: [], rings: [] };
+  var orbit = { items: [], byId: {}, links: [], rings: [], prevStep: undefined };
   var mouseSX = -1e4, mouseSY = -1e4, mouseOn = false;
   var mpx = -1e4, mpy = -1e4;      // 平滑后的鼠标位置（轨道拖拽用）
 
@@ -169,7 +169,7 @@
     renderBrand();
     renderRail();
     renderSheet();
-    buildOrbit();
+    syncOrbit();
     if (!$('#drawer').hidden) renderDrawer();
   }
 
@@ -387,247 +387,329 @@
     step(0);
   }
 
-  /* ---------------- 轨道节点 ---------------- */
-  function buildOrbit() {
-    var svg = $('#orbits');
-    var nodes = [];
+  /* ---------------- 轨道场景：按作者分扇区，整圈缓慢公转 ---------------- */
+  var W_ORBIT = 0.011;                 // 全局角速度（rad/s）：整圈约 9.5 分钟，慢而稳
+  var D2R = Math.PI / 180;
+  var K_RING = [1.30, 1.52, 1.75];
+  var FLAT_RING = [0.90, 0.94, 1.0];
+  var CLAIM_BASE = [238, 302];         // 冲突说法钉扎角（黑洞正上方两侧，避开阴影与顶栏）
+  var CLAIM_K = 1.0;                   // 说法节点与事实同环
 
-    // 三个 Agent
+  function normAng(x) {
+    while (x > Math.PI) x -= Math.PI * 2;
+    while (x < -Math.PI) x += Math.PI * 2;
+    return x;
+  }
+  function sectorAngle(aid, i, n, span) {
+    var c = AGENT_BASE[aid] * D2R;
+    if (n <= 1) return c;
+    return c + (i / (n - 1) - 0.5) * span;
+  }
+  // 新节点落位：在该 Agent 扇区内找最大空隙的中点，避免和已有节点重叠
+  function pickAngle(aid, ring, fallback) {
+    var half = 0.74, c = AGENT_BASE[aid] * D2R, arr = [];
+    orbit.items.forEach(function (n) {
+      if (n.dying || n.type === 'claim' || n.agent !== aid || n.ring !== ring) return;
+      var d = normAng(n.a - c);
+      if (Math.abs(d) <= half) arr.push(d);
+    });
+    if (!arr.length) return fallback;
+    arr.sort(function (x, y) { return x - y; });
+    var best = (-half + arr[0]) / 2, bw = arr[0] + half;
+    for (var i = 1; i < arr.length; i++) {
+      var w = arr[i] - arr[i - 1];
+      if (w > bw) { bw = w; best = (arr[i] + arr[i - 1]) / 2; }
+    }
+    var endW = half - arr[arr.length - 1];
+    if (endW > bw) best = (half + arr[arr.length - 1]) / 2;
+    return c + best;
+  }
+
+  function nodeSpecs() {
+    var specs = [];
     ['researcher', 'pm', 'writer'].forEach(function (id) {
-      nodes.push({
-        type: 'agent', id: 'agent-' + id, agent: id, ring: 0,
-        base: AGENT_BASE[id] * Math.PI / 180, speed: 0.030, r: 19,
-        color: agColor(id), glyph: (S.agents[id] && S.agents[id].glyph) || AGENT_SHORT[id][0]
+      specs.push({
+        type: 'agent', id: 'agent-' + id, agent: id, ring: 0, w: W_ORBIT, r: 19,
+        color: agColor(id), glyph: (S.agents[id] && S.agents[id].glyph) || AGENT_SHORT[id][0],
+        base: AGENT_BASE[id] * D2R
       });
     });
 
-    // 共享事实（冲突中的 budget 拆成两条说法）
-    var facts = S.facts || [];
-    var conflictFact = null;
+    var facts = S.facts || [], conflictFact = null;
+    var byAgent = { researcher: [], pm: [], writer: [] };
     facts.forEach(function (f) {
       if (f.fact_key === 'budget' && f.status === 'conflict') { conflictFact = f; return; }
-      var live = !f.preset;
-      nodes.push({
-        type: 'fact', id: 'fact-' + f.fact_key, agent: f.agent_id, ring: 1,
-        base: hash(f.fact_key + f.agent_id) * Math.PI * 2, speed: 0.012, r: live ? 6.2 : 4.6,
-        color: agColor(f.agent_id), label: live ? claimText(f) : '', live: live, fact: f,
-        status: f.status || 'active'
+      (byAgent[f.agent_id] = byAgent[f.agent_id] || []).push(f);
+    });
+    ['researcher', 'pm', 'writer'].forEach(function (aid) {
+      var list = byAgent[aid] || [];
+      list.forEach(function (f, i) {
+        var live = !f.preset;
+        specs.push({
+          type: 'fact', id: 'fact-' + f.fact_key, agent: aid, ring: 1, w: W_ORBIT,
+          r: live ? 6.2 : 4.6, color: agColor(aid), label: live ? claimText(f) : '',
+          live: live, fact: f, status: f.status || 'active',
+          base: sectorAngle(aid, i, list.length, 1.08)
+        });
       });
     });
+
     if (conflictFact && conflictFact.claims) {
       conflictFact.claims.forEach(function (c, i) {
-        nodes.push({
-          type: 'claim', id: 'claim-' + i, agent: c.agent_id, ring: 1, conflict: true,
-          base: (i === 0 ? 235 : 305) * Math.PI / 180, speed: 0, r: 11,
-          color: agColor(c.agent_id), label: c.claim, claim: c, fact_key: conflictFact.fact_key
+        specs.push({
+          type: 'claim', id: 'claim-' + i, agent: c.agent_id, ring: 1, w: 0, conflict: true,
+          kBase: CLAIM_K, r: 11, color: agColor(c.agent_id), label: c.claim, claim: c,
+          fact_key: conflictFact.fact_key, base: CLAIM_BASE[i] * D2R
         });
       });
     }
 
-    // 私有草稿（外圈，上锁）
     Object.keys(S.private || {}).forEach(function (aid) {
-      (S.private[aid].items || []).forEach(function (it) {
-        nodes.push({
-          type: 'private', id: 'priv-' + it.id, agent: aid, ring: 2,
-          base: hash(it.id + aid) * Math.PI * 2, speed: -0.006, r: 4,
-          color: agColor(aid), item: it
+      var items = (S.private[aid] || {}).items || [];
+      items.forEach(function (it, i) {
+        specs.push({
+          type: 'private', id: 'priv-' + it.id, agent: aid, ring: 2, w: W_ORBIT, r: 4,
+          color: agColor(aid), item: it, base: sectorAngle(aid, i, items.length, 0.60)
         });
       });
     });
+    return specs;
+  }
 
-  /* 把同环节点按角度排开，避免挤在一起 */
-    [1, 2].forEach(function (ring) {
-      var arr = nodes.filter(function (n) { return n.ring === ring && !n.conflict; });
-      arr.sort(function (a, b) { return a.base - b.base; });
-      var gap = (Math.PI * 2) / Math.max(1, arr.length);
-      arr.forEach(function (n, i) { n.base = i * gap + (hash(n.id) - 0.5) * gap * 0.35; });
-    });
+  function nodeSig(n) {
+    return [n.type, n.agent, n.label || '', n.live ? 1 : 0, n.status || '', n.glyph || '', n.conflict ? 1 : 0].join('|');
+  }
 
-    // 给每个节点建一份运动状态：角度 a、当前半径倍率 k（1 = 正常轨道）、角速度 w、
-    // 径向目标/速度（转交时被吸向 Agent 再归位）、鼠标位移（x/y 偏移，弹簧回位）
-    nodes.forEach(function (n) {
-      var prev = orbit.items.filter(function (p) { return p.id === n.id; })[0];
-      n.a = prev ? prev.a : n.base;
-      n.k = prev ? prev.k : 1;
-      n.kv = 0;                     // 径向速度
-      n.w = prev ? prev.w : n.speed;
-      n.ox = prev ? prev.ox : 0;    // 鼠标拖拽位移
-      n.oy = prev ? prev.oy : 0;
-      n.vx = prev ? prev.vx : 0;
-      n.vy = prev ? prev.vy : 0;
-      n.pulse = prev ? prev.pulse : 0;   // 被转交时的高亮脉冲
-      n.step = prev ? prev.step : 0;
-      n.ph = hash(n.id + 'ph') * Math.PI * 2;   // 潮汐形变相位
-      n.sx = prev ? prev.sx : 0; n.sy = prev ? prev.sy : 0;
-    });
-    orbit.byId = {};
-    nodes.forEach(function (n) { orbit.byId[n.id] = n; });
-
-    orbit.items = nodes;
-
-    // 阶段切换的「记忆转交」动效：新阶段开始 → 一批预置事实被吸向对应 Agent，
-    // 再沿轨道散回原位（视觉上就是记忆被转交、存进核心）
-    if (orbit.prevStep !== undefined && S.step !== orbit.prevStep) {
-      scheduleTransfer(nodes, orbit.prevStep, S.step);
+  function makeNodeEl(n) {
+    var g = document.createElementNS(SVGNS, 'g');
+    g.setAttribute('class', 'node ' + n.type + (n.status === 'resolved' ? ' moss' : '') + (n.conflict ? ' conflict' : ''));
+    g.setAttribute('tabindex', '0');
+    g.setAttribute('role', 'button');
+    var title = n.type === 'agent' ? agName(n.agent) + ' · ' + S.agents[n.agent].role
+      : n.type === 'fact' ? n.fact.fact_key + ' = ' + n.fact.claim + ' · ' + (S.agents[n.agent] || {}).name
+        : n.type === 'claim' ? (n.claim.claim + ' 元 · ' + n.claim.source)
+          : '私有草稿 · 仅 ' + agName(n.agent) + ' 可读';
+    g.setAttribute('aria-label', title);
+    var shapes = '', texts = '';
+    if (n.type === 'agent') {
+      shapes = '<circle class="halo" r="' + (n.r + 10) + '" fill="' + n.color + '" opacity=".16"></circle>' +
+        '<circle class="core" r="' + n.r + '" fill="#0a0e1a" stroke="' + n.color + '" stroke-width="1.6"></circle>';
+      texts = '<text class="glyph" text-anchor="middle" dy="5.5" font-size="15">' + esc(n.glyph) + '</text>' +
+        '<text class="lbl" text-anchor="middle" y="' + (n.r + 15) + '">' + esc(AGENT_SHORT[n.agent]) + '</text>';
+    } else if (n.type === 'private') {
+      shapes = '<circle class="core" r="' + n.r + '" fill="' + n.color + '" fill-opacity=".28" stroke="' + n.color + '" stroke-width="1" stroke-dasharray="2 2"></circle>';
+    } else {
+      shapes = '<circle class="halo" r="' + (n.r + 5) + '" fill="' + n.color + '"></circle>' +
+        '<circle class="core" r="' + n.r + '" fill="' + n.color + '" stroke="rgba(5,7,15,.9)" stroke-width="1.4"></circle>';
+      if (n.label) texts = '<text class="lbl' + (n.type === 'claim' ? ' big' : '') + '" text-anchor="middle" y="' + (n.r + 13) + '">' + esc(n.label) + '</text>';
     }
-    orbit.prevStep = S.step;
+    // tail = 被拖拽时的拖尾；dfm = 只包图形，做潮汐形变时不拉伸文字
+    g.innerHTML = '<line class="tail" x1="0" y1="0" x2="0" y2="0"></line><g class="dfm">' + shapes + '</g>' + texts;
+    n.dfm = g.querySelector('.dfm');
+    n.tail = g.querySelector('.tail');
+    n.haloEl = g.querySelector('.halo');
+    n.sig = nodeSig(n);
+    g.addEventListener('click', function () { openNode(n); });
+    g.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openNode(n); } });
+    orbit.nodesG.appendChild(g);
+    n.el = g;
+  }
 
+  function ensureLayers() {
+    var svg = $('#orbits');
+    if (orbit.svg === svg && orbit.decor && orbit.decor.parentNode === svg) return;
     svg.innerHTML = '';
+    orbit.svg = svg;
+    orbit.decor = document.createElementNS(SVGNS, 'g');
+    orbit.nodesG = document.createElementNS(SVGNS, 'g');
+    svg.appendChild(orbit.decor);
+    svg.appendChild(orbit.nodesG);
+  }
+
+  // 增量同步：已有节点不重建（不闪、不跳），新节点淡入，旧节点淡出
+  function syncOrbit() {
+    ensureLayers();
+    var specs = nodeSpecs();
+    var prev = {};
+    orbit.items.forEach(function (n) { prev[n.id] = n; });
+    var want = {};
+    specs.forEach(function (sp) { want[sp.id] = 1; });
+
+    // 退场：旧节点淡出；说法节点缩向核心；记下 budget 节点位置供说法节点分裂起步
+    orbit.items.forEach(function (n) {
+      if (want[n.id] || n.dying) return;
+      n.dying = 1; n.die = 0;
+      if (n.type === 'claim') n.dieToCore = 1;
+      if (n.type === 'fact' && n.fact && n.fact.fact_key === 'budget') orbit.lastBudgetA = n.a;
+    });
+
+    specs.forEach(function (sp) {
+      var n = prev[sp.id];
+      if (n) {
+        var merged = {}, k;
+        for (k in n) merged[k] = n[k];
+        for (k in sp) merged[k] = sp[k];
+        var changed = nodeSig(n) !== nodeSig(merged);
+        ['label', 'live', 'fact', 'claim', 'status', 'r', 'kBase', 'conflict', 'glyph', 'color'].forEach(function (key) {
+          if (sp[key] !== undefined) n[key] = sp[key];
+        });
+        if (changed) {
+          if (n.el && n.el.parentNode) n.el.parentNode.removeChild(n.el);
+          makeNodeEl(n);
+        }
+        return;
+      }
+      n = sp;
+      n.a = n.base;
+      n.k = 1; n.ox = 0; n.oy = 0; n.vx = 0; n.vy = 0;
+      n.pulse = 0; n.appear = 0; n.dying = 0; n.die = 0; n.sx = 0; n.sy = 0;
+      if (n.type === 'fact') { n.a = pickAngle(n.agent, n.ring, n.base); n.pulse = 1; }
+      if (n.type === 'claim') {
+        // 说法节点从 budget 事实节点的位置分裂出来，沿最短路径缓缓滑到钉扎位
+        n.a = orbit.lastBudgetA !== undefined ? n.base + normAng(orbit.lastBudgetA - n.base) : n.base;
+        n.aTarget = n.base; n.glide = 1;
+      }
+      makeNodeEl(n);
+      orbit.items.push(n);
+      orbit.byId[n.id] = n;
+    });
+
+    // 装饰层：三条轨道环 + 交接弧线 + 冲突连线（每次同步重建，节点层不受影响）
+    var decor = orbit.decor;
+    while (decor.firstChild) decor.removeChild(decor.firstChild);
     orbit.rings = [];
-    // 三条虚线轨道
-    [1.30, 1.52, 1.75].forEach(function (k, i) {
+    K_RING.forEach(function (k, i) {
       var el = document.createElementNS(SVGNS, 'ellipse');
       el.setAttribute('class', 'ring' + (i === 1 ? '' : ' ring-soft'));
-      svg.appendChild(el);
-      orbit.rings.push({ el: el, k: k, ry: [0.90, 0.94, 1.0][i] });
+      decor.appendChild(el);
+      orbit.rings.push({ el: el, k: k, ry: FLAT_RING[i] });
     });
-
     orbit.links = [];
     (S.handoffs || []).forEach(function (h) {
       var p = document.createElementNS(SVGNS, 'path');
       p.setAttribute('class', 'link ' + (h.preset ? 'moss' : 'amber'));
-      svg.appendChild(p);
+      decor.appendChild(p);
       orbit.links.push({ el: p, h: h });
     });
-
-    // 冲突连线 + 标签
-    if (nodes.filter(function (n) { return n.type === 'claim'; }).length === 2) {
+    orbit.conflictLine = null; orbit.conflictTag = null;
+    if (specs.filter(function (n) { return n.type === 'claim'; }).length === 2) {
       var line = document.createElementNS(SVGNS, 'line');
       line.setAttribute('class', 'conflict-line');
-      svg.appendChild(line);
+      decor.appendChild(line);
       orbit.conflictLine = line;
       var tag = document.createElementNS(SVGNS, 'g');
       tag.setAttribute('class', 'tag');
       tag.innerHTML = '<rect width="42" height="17" rx="4"></rect><text x="21" y="12.5" text-anchor="middle">冲突</text>';
-      svg.appendChild(tag);
+      decor.appendChild(tag);
       orbit.conflictTag = tag;
       tag.addEventListener('click', function () { openDrawer('conflict'); });
-    } else { orbit.conflictLine = null; orbit.conflictTag = null; }
+    }
 
-    // 节点
-    nodes.forEach(function (n) {
-      var g = document.createElementNS(SVGNS, 'g');
-      g.setAttribute('class', 'node ' + n.type + (n.status === 'resolved' ? ' moss' : '') + (n.conflict ? ' conflict' : ''));
-      g.setAttribute('tabindex', '0');
-      g.setAttribute('role', 'button');
-      var title = n.type === 'agent' ? agName(n.agent) + ' · ' + S.agents[n.agent].role
-        : n.type === 'fact' ? n.fact.fact_key + ' = ' + n.fact.claim + ' · ' + (S.agents[n.agent] || {}).name
-          : n.type === 'claim' ? (n.claim.claim + ' 元 · ' + n.claim.source)
-            : '私有草稿 · 仅 ' + agName(n.agent) + ' 可读';
-      g.setAttribute('aria-label', title);
-      var shapes = '', texts = '';
-      if (n.type === 'agent') {
-        shapes = '<circle class="halo" r="' + (n.r + 10) + '" fill="' + n.color + '" opacity=".16"></circle>' +
-          '<circle class="core" r="' + n.r + '" fill="#0a0e1a" stroke="' + n.color + '" stroke-width="1.6"></circle>';
-        texts = '<text class="glyph" text-anchor="middle" dy="5.5" font-size="15">' + esc(n.glyph) + '</text>' +
-          '<text class="lbl" text-anchor="middle" y="' + (n.r + 15) + '">' + esc(AGENT_SHORT[n.agent]) + '</text>';
-      } else if (n.type === 'private') {
-        shapes = '<circle class="core" r="' + n.r + '" fill="' + n.color + '" fill-opacity=".28" stroke="' + n.color + '" stroke-width="1" stroke-dasharray="2 2"></circle>';
-      } else {
-        shapes = '<circle class="halo" r="' + (n.r + 5) + '" fill="' + n.color + '"></circle>' +
-          '<circle class="core" r="' + n.r + '" fill="' + n.color + '" stroke="rgba(5,7,15,.9)" stroke-width="1.4"></circle>';
-        if (n.label) texts = '<text class="lbl' + (n.type === 'claim' ? ' big' : '') + '" text-anchor="middle" y="' + (n.r + 13) + '">' + esc(n.label) + '</text>';
-      }
-      // tail = 被拖拽时的拖尾；dfm = 只包图形，做潮汐形变时不拉伸文字
-      g.innerHTML = '<line class="tail" x1="0" y1="0" x2="0" y2="0"></line>' +
-        '<g class="dfm">' + shapes + '</g>' + texts;
-      n.dfm = g.querySelector('.dfm');
-      n.tail = g.querySelector('.tail');
-      n.haloEl = g.querySelector('.halo');
-      g.addEventListener('click', function () { openNode(n); });
-      g.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openNode(n); } });
-      svg.appendChild(g);
-      n.el = g;
-    });
+    // 阶段切换的转交动效（连续、按顺序、慢速）
+    if (orbit.prevStep !== undefined && S.step !== orbit.prevStep) {
+      scheduleTransfer(orbit.items, orbit.prevStep, S.step);
+      if (bh) bh.setMood({ flash: 0.45 });
+    }
+    orbit.prevStep = S.step;
     placeOrbit();
   }
 
-  /* 阶段切换的「记忆转交」：把一批节点吸向某个 Agent（或吸进核心），再散回原位 */
+  /* 转交吸力曲线：0→1（进场 36%）→ 停住（14%，被收进 Agent）→ 缓缓归位（50%） */
+  function pullCurve(u) {
+    var e = function (x) { return x * x * (3 - 2 * x); };
+    if (u < 0.36) return e(u / 0.36);
+    if (u < 0.50) return 1;
+    return 1 - e((u - 0.50) / 0.50);
+  }
+
   function scheduleTransfer(nodes, from, to) {
     var mark = function (fn, agent, dur) {
-      nodes.forEach(function (n) {
-        if (!fn(n)) return;
+      nodes.filter(fn).forEach(function (n, i) {
         n.pull = {
-          t: -(hash(n.id + to) * 0.34),            // 错开启动，像流水
-          dur: dur + hash(n.id) * 0.35,
+          t: -i * 0.10, dur: dur + i * 0.05,     // 依次出发，像队列
           agent: agent === 'self' ? n.agent : agent,
-          off: (hash(n.id + 'o') - 0.5) * 0.55,     // 落点相对 Agent 的角度偏移
+          off: ((i % 5) - 2) * 0.09,             // 在 Agent 身边排成一小弧
           k: 0
         };
       });
     };
     if (to === 1) {
-      // 交接：产品把决策压成一包交给写作 → pm 的事实被吸向写作 Agent，再散回原位
-      mark(function (n) { return n.type === 'fact' && n.agent === 'pm'; }, 'writer', 1.35);
-      mark(function (n) { return n.type === 'fact' && n.live && n.agent === 'writer'; }, 'writer', 1.0);
-    } else if (to === 2) {
-      // 冲突：两方各自把说法收回自己的轨道（对峙）
-      mark(function (n) { return n.type === 'fact'; }, 'self', 1.0);
-    } else if (to === 3) {
-      // 裁决：所有事实向黑洞坍缩再浮出——信息被压进核心、写成一条裁决
-      mark(function (n) { return n.type === 'fact'; }, null, 1.3);
+      // 交接：产品写的 6 条事实依次被吸向写作 Agent（收成一包），停一下再散回各自扇区
+      mark(function (n) { return n.type === 'fact' && n.agent === 'pm'; }, 'writer', 3.3);
     } else if (to === 4) {
       // 结果变化：写作 Agent 把新口径写回核心
-      mark(function (n) { return n.type === 'fact' && (n.agent === 'writer' || n.live); }, 'writer', 1.25);
+      mark(function (n) { return n.type === 'fact' && (n.agent === 'writer' || n.live); }, 'writer', 3.0);
     }
-    // 被转交/写入的节点闪一下
-    nodes.forEach(function (n) { if (n.type === 'fact') n.pulse = 1; });
   }
 
-  /* 每帧运动：公转推进、转交吸力曲线、鼠标引力拖拽（弹簧） */
+  /* 每帧运动：公转推进、转交吸力曲线、淡入淡出、鼠标引力拖拽（弹簧） */
   function tickFlow(dt) {
     if (mouseOn) {
       if (mpx < -9000) { mpx = mouseSX; mpy = mouseSY; }
-      var mf = Math.min(1, dt * 14);
+      var mf = Math.min(1, dt * 10);
       mpx += (mouseSX - mpx) * mf;
       mpy += (mouseSY - mpy) * mf;
     }
     var step = Math.min(1.6, dt * 60);
-    var R = 215;   // 鼠标引力半径（px）
-    orbit.items.forEach(function (n) {
-      if (!motion) { if (n.pull) n.pull = null; }
-      else {
+    var R = 175;   // 鼠标引力半径（px）
+    for (var i = orbit.items.length - 1; i >= 0; i--) {
+      var n = orbit.items[i];
+      if (n.dying) {
+        n.die = Math.min(1, n.die + dt / 0.9);
+        if (n.die >= 1) {
+          if (n.el && n.el.parentNode) n.el.parentNode.removeChild(n.el);
+          orbit.items.splice(i, 1);
+          delete orbit.byId[n.id];
+          continue;
+        }
+      } else if (n.appear < 1) {
+        n.appear = Math.min(1, n.appear + dt / 1.0);
+      }
+      if (motion) {
         n.a += n.w * dt;
+        if (n.glide) {
+          n.a += (n.aTarget - n.a) * Math.min(1, dt * 1.5);
+          if (Math.abs(n.aTarget - n.a) < 0.004) { n.a = n.aTarget; n.glide = 0; }
+        }
         if (n.pull) {
           if (n.pull.t < 0) n.pull.t += dt;
           else {
             n.pull.t += dt;
             var u = n.pull.t / n.pull.dur;
             if (u >= 1) n.pull = null;
-            else n.pull.k = Math.pow(Math.sin(Math.PI * u), 0.85);
+            else n.pull.k = pullCurve(u);
           }
         }
-        if (n.pulse > 0.001) n.pulse *= Math.exp(-dt * 1.6); else n.pulse = 0;
-      }
-      // 鼠标引力拖拽：指针附近节点被吸过去，弹簧回位
+        if (n.pulse > 0.001) n.pulse *= Math.exp(-dt * 1.2); else n.pulse = 0;
+      } else if (n.pull) { n.pull = null; }
+
+      // 鼠标引力：指针附近节点被缓缓拉过去，弹簧回位
       if (mouseOn) {
         var dx = mpx - n.sx, dy = mpy - n.sy;
         var d2 = dx * dx + dy * dy;
         if (d2 < R * R && d2 > 4) {
           var d = Math.sqrt(d2);
           var w = 1 - d / R;
-          w = w * w * (n.type === 'agent' ? 0.4 : 1);
-          n.vx += (dx / d) * w * 8 * step;
-          n.vy += (dy / d) * w * 8 * step;
+          w = w * w * (n.type === 'agent' ? 0.35 : 1);
+          n.vx += (dx / d) * w * 4.5 * step;
+          n.vy += (dy / d) * w * 4.5 * step;
         }
       }
-      // 弹簧回位 + 阻尼
-      n.vx += (-n.ox * 0.06 - n.vx * 0.11) * step;
-      n.vy += (-n.oy * 0.06 - n.vy * 0.11) * step;
+      n.vx += (-n.ox * 0.045 - n.vx * 0.13) * step;
+      n.vy += (-n.oy * 0.045 - n.vy * 0.13) * step;
       n.ox += n.vx * step;
       n.oy += n.vy * step;
-      // 限幅：最多被拖离轨道 70px，避免节点被吸进黑洞或跑出屏幕
       var od = Math.hypot(n.ox, n.oy);
-      if (od > 70) { n.ox = n.ox / od * 70; n.oy = n.oy / od * 70; n.vx *= 0.5; n.vy *= 0.5; }
+      if (od > 56) { n.ox = n.ox / od * 56; n.oy = n.oy / od * 56; n.vx *= 0.5; n.vy *= 0.5; }
       if (Math.abs(n.ox) < 0.02 && Math.abs(n.vx) < 0.02) { n.ox = 0; n.vx = 0; }
       if (Math.abs(n.oy) < 0.02 && Math.abs(n.vy) < 0.02) { n.oy = 0; n.vy = 0; }
-    });
+    }
   }
 
   function placeOrbit() {
     var cx = geo.cx, cy = geo.cy, R = geo.orbitRx;
-    if (!R) return;
-    var svg = $('#orbits');
+    if (!R || !orbit.svg) return;
+    var svg = orbit.svg;
     svg.setAttribute('viewBox', '0 0 ' + window.innerWidth + ' ' + window.innerHeight);
     orbit.rings.forEach(function (rg) {
       rg.el.setAttribute('cx', cx.toFixed(1));
@@ -635,7 +717,9 @@
       rg.el.setAttribute('rx', (R * rg.k).toFixed(1));
       rg.el.setAttribute('ry', (R * rg.k * rg.ry).toFixed(1));
     });
-    var K = [1.30, 1.52, 1.75], FLAT = [0.90, 0.94, 1.0];
+    // 全场统一的慢呼吸：所有节点同相位，径向 ±0.8%，潮汐拉伸同步起伏
+    var breath = 0.5 + 0.5 * Math.sin(orbitT * 0.7);
+    var radial = 1 + 0.008 * Math.sin(orbitT * 0.7);
     var absorbed = { researcher: 0, pm: 0, writer: 0 };
     var pos = {};
     orbit.items.forEach(function (n) {
@@ -645,44 +729,41 @@
         var ag = orbit.byId['agent-' + n.pull.agent];
         if (ag) {
           a = a + (ag.a + n.pull.off - a) * pk;
-          k = k + (0.78 - k) * pk;
+          k = k + (0.80 - k) * pk;
           if (absorbed[n.pull.agent] !== undefined) absorbed[n.pull.agent] = Math.max(absorbed[n.pull.agent], pk);
         }
-      } else if (pk > 0) {
-        k = k + (0.56 - k) * pk;      // 被吸进核心
       }
-      // 黑洞潮汐微形变：越靠内环沿径向拉得越长，随时间轻微呼吸；转交时被拉长
-      var tidal = (K[0] / K[n.ring]) * (0.5 + 0.5 * Math.sin(orbitT * 1.6 + n.ph));
+      if (n.dieToCore) k *= (1 - 0.42 * n.die);   // 被裁决吸收进核心
       var isAgent = n.type === 'agent';
-      var sx = 1 + (isAgent ? 0.06 : 0.17) * tidal + 0.30 * pk;
-      var sy = 1 - (isAgent ? 0.04 : 0.10) * tidal;
-      // 引力径向微颤：半径 ±1.2% 呼吸
-      var rad = R * K[n.ring] * k * (1 + 0.012 * Math.sin(orbitT * 1.1 + n.ph));
+      // 黑洞潮汐微形变：越靠内环沿径向拉得越长，与全场呼吸同相位；转交时被拉长
+      var tidal = (K_RING[0] / K_RING[n.ring]) * breath;
+      var sc = 0.55 + 0.45 * n.appear;
+      var sx = (1 + (isAgent ? 0.06 : 0.15) * tidal + 0.26 * pk) * sc;
+      var sy = (1 - (isAgent ? 0.04 : 0.09) * tidal) * sc;
+      var rad = R * K_RING[n.ring] * (n.kBase || 1) * k * radial;
       var x = cx + Math.cos(a) * rad + n.ox;
-      var y = cy + Math.sin(a) * rad * FLAT[n.ring] + n.oy;
+      var y = cy + Math.sin(a) * rad * FLAT_RING[n.ring] + n.oy;
       n.sx = x; n.sy = y;
       pos[n.id] = { x: x, y: y };
       if (!n.el) return;
+      n.el.setAttribute('opacity', (n.appear * (1 - n.die)).toFixed(3));
       n.el.setAttribute('transform', 'translate(' + x.toFixed(1) + ',' + y.toFixed(1) + ')');
       if (n.dfm) {
-        // 沿「节点→黑洞」的径向做非均匀缩放（潮汐拉伸）
         var deg = Math.atan2(y - cy, x - cx) * 180 / Math.PI;
         n.dfm.setAttribute('transform', 'rotate(' + deg.toFixed(1) + ') scale(' + sx.toFixed(3) + ',' + sy.toFixed(3) + ') rotate(' + (-deg).toFixed(1) + ')');
       }
       if (n.haloEl) {
         var base = isAgent ? 0.16 + 0.5 * absorbed[n.agent] : 0.22;
-        n.haloEl.setAttribute('opacity', Math.min(1, base + n.pulse * 0.4 + pk * 0.35).toFixed(2));
-        if (isAgent) n.haloEl.setAttribute('r', (n.r + 10 + 12 * absorbed[n.agent] + 4 * pk).toFixed(1));
+        n.haloEl.setAttribute('opacity', Math.min(1, base + n.pulse * 0.35 + pk * 0.3).toFixed(2));
+        if (isAgent) n.haloEl.setAttribute('r', (n.r + 10 + 14 * absorbed[n.agent] + 4 * pk).toFixed(1));
       }
       if (n.tail) {
         var sp = Math.hypot(n.vx, n.vy);
-        if (sp > 0.25) {
+        if (sp > 0.2) {
           n.tail.setAttribute('x2', (-n.vx * 6).toFixed(1));
           n.tail.setAttribute('y2', (-n.vy * 6).toFixed(1));
-          n.tail.setAttribute('opacity', Math.min(0.85, sp * 0.22).toFixed(2));
-        } else if (n.tail.getAttribute('opacity') !== '0') {
-          n.tail.setAttribute('opacity', '0');
-        }
+          n.tail.setAttribute('opacity', Math.min(0.8, sp * 0.2).toFixed(2));
+        } else if (n.tail.getAttribute('opacity') !== '0') n.tail.setAttribute('opacity', '0');
       }
     });
     orbit.links.forEach(function (lk) {

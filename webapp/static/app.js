@@ -903,7 +903,7 @@
     dust.parts = []; dust.stars = []; dust.belt = []; dust.meteors = []; dust.splats = [];
     var i;
     // 1) 背景星点（屏幕空间，缓慢视差漂移）
-    for (i = 0; i < 420; i++) {
+    for (i = 0; i < 680; i++) {
       dust.stars.push({
         x: Math.random(), y: Math.random(),
         sz: 0.35 + Math.pow(Math.random(), 2.2) * 1.5,
@@ -914,7 +914,7 @@
       });
     }
     // 2) 绕黑洞星尘
-    for (i = 0; i < 260; i++) {
+    for (i = 0; i < 340; i++) {
       var rr = Math.random();
       dust.parts.push({
         a: Math.random() * Math.PI * 2,
@@ -928,7 +928,7 @@
       });
     }
     // 3) 轨道尘埃带（贴三条轨道）
-    for (i = 0; i < 150; i++) {
+    for (i = 0; i < 210; i++) {
       dust.belt.push({
         ring: i % 3,
         a: Math.random() * Math.PI * 2,

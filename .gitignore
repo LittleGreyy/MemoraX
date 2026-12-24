@@ -8,6 +8,8 @@ node_modules/
 dist/
 build/
 *.log
-# 运行时状态（冲突账本、冒烟账本），不入库
+# 运行时状态（冲突账本、冒烟账本、原子写临时文件、损坏备份），不入库
 conflict_ledger*.json
+conflict_ledger*.json.*
+conflict_ledger*.tmp
 .DS_Store

@@ -43,6 +43,7 @@
     store.record_conflict(fact_key=, claim=, source=, agent_id=) -> dict
     store.resolve_conflict(fact_key=, winner_index=, resolver=, reason=, session_id=,
                            timestamp_ms=None, origin=None) -> dict
+        # 重复裁决同一胜者按幂等返回；想改判得先重开冲突，不能悄悄覆盖上一轮裁决
     store.forget(fact_key, reason=)                           # 软删除
     store.enforce_capacity(max_facts=) -> list[str]           # 淘汰最旧的
     store.get_conflict(fact_key)                              # 单条冲突（只读副本）
@@ -60,6 +61,7 @@ timestamp_ms（13 位毫秒）和 origin（数据来源标记，预置历史传 
 import copy
 import json
 import os
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -96,6 +98,13 @@ def abs_time():
 def iso_from_ms(timestamp_ms):
     """13 位毫秒时间戳 → ISO 8601（UTC）。相当于 ISO 字符串的「绝对时间」。"""
     return datetime.fromtimestamp(timestamp_ms / 1000, timezone.utc).isoformat()
+
+
+def written_at_for(timestamp_ms):
+    """写入时用的绝对时间：没传或传 -1（文档里 -1 表示当前时间）都用现在。"""
+    if timestamp_ms is None or timestamp_ms == -1:
+        return abs_time()
+    return iso_from_ms(timestamp_ms)
 
 
 def private_user(agent_id):
@@ -136,8 +145,11 @@ class MemoryStore:
         已裁决、又写了不同 claim → 重开一轮冲突（上一轮整轮进 history，旧说法不再出现）。
         """
         claim_text = claim if claim is not None else content
-        written_at = iso_from_ms(timestamp_ms) if timestamp_ms is not None else abs_time()
+        written_at = written_at_for(timestamp_ms)
         self.last_conflict = None
+        # 写 MemoraX 之前会先改内存账本（归档上一轮、重开冲突等）；万一网络写入失败，
+        # 内存账本必须回到原样，否则和磁盘上的账本对不上，后续检索全乱。先存一份快照。
+        ledger_before = copy.deepcopy(self.ledger)
         new_norm = self._norm(claim_text)
         entry = self.ledger["conflicts"].get(fact_key) if fact_key else None
         # 这条 fact_key 之前是否被遗忘后重建过（重建前的旧记忆一律作废，见 rebuilt_at）
@@ -152,7 +164,7 @@ class MemoryStore:
             # 遗忘后重新写入 = 重建这条事实：早于这次写入的旧记忆以后一律屏蔽（rebuilt_at），
             # 旧冲突整轮归档到 history，从头开始，不报冲突
             rebuilt_at = written_at
-            if entry is not None:
+            if entry is not None and (entry.get("claims") or entry.get("resolved")):
                 entry.setdefault("history", []).append({
                     "claims": copy.deepcopy(entry.get("claims", [])),
                     "resolved": copy.deepcopy(entry.get("resolved")),
@@ -193,9 +205,15 @@ class MemoryStore:
             metadata["resolution_consistent"] = True
         if potential:
             metadata["potential_conflict"] = True
-        task_id = self._add(SHARED_USER, content, agent_id=agent_id,
-                            session_id=session_id, metadata=metadata,
-                            timestamp_ms=timestamp_ms)
+        try:
+            task_id = self._add(SHARED_USER, content, agent_id=agent_id,
+                                session_id=session_id, metadata=metadata,
+                                timestamp_ms=timestamp_ms)
+        except Exception:
+            # 网络/服务端写入失败：把写之前改过的账本恢复原样，别留下半截状态
+            self.ledger = ledger_before
+            self.last_conflict = None
+            raise
         if fact_key:
             # 同一个 fact_key 重新写入 = 恢复这条事实（之前被 forget 过也重新可见）
             self.ledger["archived"].pop(fact_key, None)
@@ -208,7 +226,8 @@ class MemoryStore:
             self.ledger["facts"][fact_key] = {
                 "written_at": metadata["written_at"], "agent_id": agent_id,
                 "claim": claim_text, "source": source, "origin": origin,
-                "preset": bool(carried_preset or origin or self.is_seeded(fact_key)),
+                "preset": bool(carried_preset or str(origin or "").startswith("preset:")
+                               or self.is_seeded(fact_key)),
             }
             # 检索时用来屏蔽「重建之前」的旧记忆（那个 fact_key 被忘前/上一轮留下的残留）。
             # 本次写入若不是重建（比如裁决后重开一轮冲突），必须把原有的 rebuilt_at 继承下来，
@@ -235,14 +254,18 @@ class MemoryStore:
                 entry = self._record_conflict_locked(
                     fact_key, claim_text, source or "未注明", agent_id)
                 self.last_conflict = copy.deepcopy(entry)
-            self._save_ledger()
+            self._save_or_rollback(ledger_before)
         return task_id
 
     def search_core(self, query, *, top_k=5, agent_id=None, session_id=None):
         """检索共享核心记忆，结果先经过冲突账本过滤（被取代的旧说法会被剔除）。
 
         agent_id 只按「谁写的」过滤；session_id 按会话过滤（服务端 filters 支持的字段）。
+        top_k <= 0 返回空列表（不会退化成「切片从尾部取」的坑）。
         """
+        top_k = self._norm_top_k(top_k)
+        if top_k == 0:
+            return []
         hits = self._search(SHARED_USER, query, top_k=max(top_k * _CANDIDATE_FACTOR, 10),
                             agent_id=agent_id, session_id=session_id)
         # 交接包不是核心事实，别混进核心检索结果；extraction 丢了 domain 的按 core 兜底
@@ -255,6 +278,7 @@ class MemoryStore:
 
         共享核心（所有人都能读，不按作者限制）+ 发给自己的交接包 + 自己的私有域。
         """
+        top_k = self._norm_top_k(top_k)
         return {
             "agent_id": agent_id,
             "query": query,
@@ -266,7 +290,7 @@ class MemoryStore:
     # ---------- 私有专项记忆 ----------
     def write_private(self, agent_id, content, *, session_id, timestamp_ms=None, origin=None):
         """写自己的私有域。私有草稿不能直接进共享核心记忆。"""
-        written_at = iso_from_ms(timestamp_ms) if timestamp_ms is not None else abs_time()
+        written_at = written_at_for(timestamp_ms)
         metadata = {"domain": "private", "written_at": written_at}
         if origin:
             metadata["origin"] = origin
@@ -274,6 +298,9 @@ class MemoryStore:
                          session_id=session_id, metadata=metadata, timestamp_ms=timestamp_ms)
 
     def search_private(self, agent_id, query, *, top_k=5):
+        top_k = self._norm_top_k(top_k)
+        if top_k == 0:
+            return []
         hits = self._search(private_user(agent_id), query, top_k=max(top_k * _CANDIDATE_FACTOR, 10))
         return hits[:top_k]
 
@@ -299,7 +326,7 @@ class MemoryStore:
             f"引用记忆：{self._fmt_field(packet['cited_memory_ids'])}\n"
             f"不要重复做：{self._fmt_field(packet['dont_repeat'])}"
         )
-        written_at = iso_from_ms(timestamp_ms) if timestamp_ms is not None else abs_time()
+        written_at = written_at_for(timestamp_ms)
         metadata = {"domain": "handoff", "from_agent": from_agent,
                     "to_agent": to_agent, "written_at": written_at}
         if origin:
@@ -310,6 +337,9 @@ class MemoryStore:
 
     def read_handoff(self, to_agent, *, top_k=3):
         """接手方读交接包，继承上下文。按 to_agent + written_at 在本地筛，最新的在前。"""
+        top_k = self._norm_top_k(top_k)
+        if top_k == 0:
+            return []
         query = f"交接包 {to_agent} 任务 已确认事实 关键决策 未决问题 下一步"
         hits = self._search(SHARED_USER, query, top_k=max(top_k * 5, 15))
         matched = []
@@ -344,10 +374,15 @@ class MemoryStore:
         """
         if fact_key in self.ledger["archived"]:
             return []
+        top_k = self._norm_top_k(top_k, default=10)
+        if top_k == 0:
+            return []
         entry = self.ledger["conflicts"].get(fact_key)
         if entry and entry.get("resolved"):
             return []
         retired = self._retired_norms(entry) if entry else set()
+        info = self.ledger["facts"].get(fact_key) or {}
+        rebuilt_at = info.get("rebuilt_at")
         hits = self._search(SHARED_USER, claim, top_k=max(top_k * 2, 10))
         others = []
         new_claim = self._norm(claim)
@@ -355,6 +390,11 @@ class MemoryStore:
             meta = self._metadata(hit)
             if meta.get("fact_key") != fact_key:
                 continue
+            if rebuilt_at:
+                # 重建前的旧记录已作废，不能当冲突旧说法（和 write_core / _apply_ledger 口径一致）
+                hit_time = self._sort_time(hit)
+                if hit_time is None or hit_time < self._time_or_min(rebuilt_at):
+                    continue
             if meta.get("resolution") is True or str(meta.get("resolution")).lower() == "true":
                 continue
             if self._domain(hit) == "handoff":
@@ -373,13 +413,14 @@ class MemoryStore:
         同一说法（忽略空白）只记一次，重复登记不会产生第三条。
         已裁决的冲突又登记了不同说法 → 和 write_core 一样重开一轮（上一轮归档到 history）。
         """
+        ledger_before = copy.deepcopy(self.ledger)
         entry = self.ledger["conflicts"].get(fact_key)
         if entry and entry.get("resolved"):
             winner_norm = self._norm(entry["resolved"].get("winner"))
             if self._norm(claim) != winner_norm:
                 self._reopen_locked(entry)
         entry = self._record_conflict_locked(fact_key, claim, source, agent_id)
-        self._save_ledger()
+        self._save_or_rollback(ledger_before)
         return copy.deepcopy(entry)
 
     def resolve_conflict(self, *, fact_key, winner_index, resolver, reason, session_id=None,
@@ -388,13 +429,28 @@ class MemoryStore:
 
         新记录写进共享核心记忆，等 MemoraX 写入成功（轮询到 success）才返回，
         这样紧接着检索就能搜到裁决结果；旧说法的屏蔽靠本地账本。
+        已裁决的冲突再裁一次：同一胜者按幂等返回（不重复写记录）；想改判得先重开一轮冲突，
+        不能直接覆盖上一轮裁决（否则新裁决记录和旧裁决记录会被当成两条并存的裁决）。
         timestamp_ms 可选：补记历史裁决时传当时的时间。
         """
         entry = self.ledger["conflicts"].get(fact_key)
         if not entry or len(entry["claims"]) < 2:
             raise ValueError(f"fact_key={fact_key} 还没有两条冲突说法")
+        try:
+            winner_index = int(winner_index)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"winner_index 必须是整数: {winner_index!r}") from exc
         if not 0 <= winner_index < len(entry["claims"]):
             raise ValueError(f"winner_index 越界: {winner_index}")
+        if entry.get("resolved"):
+            # 已经裁决过：重复提交同一结果按幂等返回（重试不会多写一条裁决记录）；
+            # 想改判必须先重开一轮冲突（写入/登记不同说法），不能悄悄覆盖上一轮裁决。
+            current = entry["resolved"].get("winner")
+            requested = entry["claims"][winner_index].get("claim")
+            if self._norm(requested) == self._norm(current):
+                return copy.deepcopy(entry)
+            raise ValueError(
+                f"fact_key={fact_key} 已裁决为「{current}」；要改判请先写入或登记不同说法重开冲突")
         winner = entry["claims"][winner_index]
         losers = [c for i, c in enumerate(entry["claims"]) if i != winner_index]
         loser_text = "；".join(f"{c['claim']}（出处：{c.get('source') or '未注明'}）" for c in losers)
@@ -403,7 +459,7 @@ class MemoryStore:
             f"（裁决人：{resolver}；理由：{reason}）。"
             f"取代旧说法：{loser_text}"
         )
-        resolved_at = iso_from_ms(timestamp_ms) if timestamp_ms is not None else abs_time()
+        resolved_at = written_at_for(timestamp_ms)
         metadata = {
             "domain": "core", "fact_key": fact_key, "claim": winner["claim"],
             "resolution": True, "supersedes": fact_key,
@@ -411,6 +467,7 @@ class MemoryStore:
         }
         if origin:
             metadata["origin"] = origin
+        ledger_before = copy.deepcopy(self.ledger)
         task_id = self._add(SHARED_USER, content, agent_id=resolver,
                             session_id=session_id or "conflict-resolution",
                             metadata=metadata, timestamp_ms=timestamp_ms)
@@ -424,7 +481,9 @@ class MemoryStore:
             "resolver": resolver, "reason": reason, "at": resolved_at,
             "supersedes": fact_key, "resolution_task_id": task_id,
         }
-        self._save_ledger()
+        # 裁决记录已经写进 MemoraX 了；万一本地账本落盘失败，把内存回滚到裁决前，
+        # 让内存和磁盘保持一致（重试裁决时，上一次多写的那条裁决记录会被检索过滤掉）
+        self._save_or_rollback(ledger_before)
         return copy.deepcopy(entry)
 
     def get_conflict(self, fact_key):
@@ -434,9 +493,16 @@ class MemoryStore:
 
     # ---------- 容量与淘汰（软删除）----------
     def forget(self, fact_key, *, reason="人工遗忘"):
-        """软删除一条事实：记进账本 archived，之后检索会被过滤。MemoraX 里没有删。"""
-        self.ledger["archived"][fact_key] = {"reason": reason, "at": abs_time()}
-        self._save_ledger()
+        """软删除一条事实：记进账本 archived，之后检索会被过滤。MemoraX 里没有删。
+
+        已经遗忘过的再忘一次：只更新 reason，不改原来的 at（保留第一次遗忘的时间）。
+        """
+        old = self.ledger["archived"].get(fact_key)
+        ledger_before = copy.deepcopy(self.ledger)
+        self.ledger["archived"][fact_key] = {
+            "reason": reason, "at": (old or {}).get("at") or abs_time(),
+        }
+        self._save_or_rollback(ledger_before)
 
     def is_archived(self, fact_key):
         return fact_key in self.ledger["archived"]
@@ -449,7 +515,7 @@ class MemoryStore:
         时间取裁决时间）。优先用本地事实索引（write_core 时登记，含写入时间）；索引里没有的
         老数据再借助一次检索发现。已遗忘的不计。
         """
-        max_facts = CAPACITY["core_max_facts"] if max_facts is None else max_facts
+        max_facts = CAPACITY["core_max_facts"] if max_facts is None else max(0, int(max_facts))
         # fact_key -> 用于淘汰排序的时间（统一成 datetime，避免字符串和 datetime 混着排序）
         visible = {}
         for item in self.list_facts():
@@ -465,9 +531,14 @@ class MemoryStore:
         if len(visible) <= max_facts:
             return []
         evicted = []
+        reason = f"容量淘汰：核心事实超过 {max_facts} 条，淘汰最旧"
+        ledger_before = copy.deepcopy(self.ledger)
         for fact_key, _ in sorted(visible.items(), key=lambda kv: kv[1])[:len(visible) - max_facts]:
-            self.forget(fact_key, reason=f"容量淘汰：核心事实超过 {max_facts} 条，淘汰最旧")
+            # 一次批量写盘（不是循环里每条 forget 一次）：中途出错不会只淘汰一半
+            self.ledger["archived"][fact_key] = {"reason": reason, "at": abs_time()}
             evicted.append(fact_key)
+        if evicted:
+            self._save_or_rollback(ledger_before)
         return evicted
 
     # ---------- 只读视图（给 3 号可视化 / 2 号拼 prompt） ----------
@@ -499,7 +570,7 @@ class MemoryStore:
                 "agent_id": info.get("agent_id"),
                 "written_at": written_at,
                 "origin": info.get("origin"),
-                "preset": bool(info.get("preset") or info.get("origin")
+                "preset": bool(info.get("preset") or str(info.get("origin") or "").startswith("preset:")
                                or self.is_seeded(fact_key)),
                 "status": status,
             }
@@ -513,12 +584,19 @@ class MemoryStore:
         return facts
 
     def ledger_snapshot(self):
-        """账本只读快照 + 统计，3 号画冲突面板/容量进度条直接读这个。"""
+        """账本只读快照 + 统计，3 号画冲突面板/容量进度条直接读这个。
+
+        统计口径和 list_facts 对齐：已遗忘（archived）的 fact_key 不计入事实数，
+        也不计入未决/已裁决冲突数。返回的 conflicts / archived / facts / seeded 是账本原始
+        只读副本（已遗忘的冲突条目仍留在 conflicts 里备查），展示时请配合 summary 看数字。
+        """
         conflicts = self.ledger["conflicts"]
+        archived = self.ledger["archived"]
         facts = self.list_facts()
+        active = {k: e for k, e in conflicts.items() if k not in archived}
         open_conflicts = sum(
-            1 for e in conflicts.values() if not e.get("resolved") and len(e.get("claims", [])) >= 2)
-        resolved_conflicts = sum(1 for e in conflicts.values() if e.get("resolved"))
+            1 for e in active.values() if not e.get("resolved") and len(e.get("claims", [])) >= 2)
+        resolved_conflicts = sum(1 for e in active.values() if e.get("resolved"))
         cap = CAPACITY["core_max_facts"]
         seeded = self.ledger.get("seeded", {})
         return {
@@ -543,11 +621,13 @@ class MemoryStore:
 
         item 可以是 fact_key / 交接包描述等，用来事后对账。重复标记自动去重。
         """
+        ledger_before = copy.deepcopy(self.ledger)
         bucket = self.ledger.setdefault("seeded", {}).setdefault(seed_name, [])
-        if item not in bucket:
-            bucket.append(item)
-            self._save_ledger()
-        return bucket
+        if item in bucket:
+            return list(bucket)
+        bucket.append(item)
+        self._save_or_rollback(ledger_before)
+        return list(bucket)
 
     def is_seeded(self, fact_key, seed_name=None):
         seeded = self.ledger.get("seeded", {})
@@ -555,6 +635,15 @@ class MemoryStore:
         return any(fact_key in seeded.get(n, []) for n in names)
 
     # ---------- 内部工具 ----------
+    @staticmethod
+    def _norm_top_k(value, default=5):
+        """把 top_k 规整成非负整数。<=0 返回 0（调用方返回空列表，不能让它落到切片里）。"""
+        try:
+            n = int(value)
+        except (TypeError, ValueError, OverflowError):
+            return default
+        return max(0, n)
+
     @staticmethod
     def _fmt_field(value):
         """交接包字段格式化：列表按 (1)(2) 编号拼成一行，空值写「无」。"""
@@ -623,22 +712,78 @@ class MemoryStore:
         empty = {"conflicts": {}, "archived": {}, "facts": {}, "seeded": {}}
         if not os.path.exists(self.ledger_path):
             return empty
-        with open(self.ledger_path, encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, dict) and "conflicts" in data and "archived" in data:
-            data.setdefault("facts", {})
-            data.setdefault("seeded", {})
+        try:
+            with open(self.ledger_path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (ValueError, OSError) as exc:
+            # 账本坏了（比如上次写到一半断电）：留一份 .broken 备份，空账本继续跑，别让演示直接崩
+            backup = f"{self.ledger_path}.broken-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+            try:
+                os.replace(self.ledger_path, backup)
+            except OSError:
+                backup = "(备份失败)"
+            print(f"[警告] 账本 {self.ledger_path} 读取失败（{exc}），已另存为 {backup}，"
+                  f"本次以空账本启动", file=sys.stderr)
+            return empty
+        if not isinstance(data, dict):
+            return empty
+        if "conflicts" in data and "archived" in data:
+            # 字段类型兜底：哪怕被人手改坏了结构，也别让后续 .get() 直接炸
+            for key in ("conflicts", "archived", "facts", "seeded"):
+                if not isinstance(data.get(key), dict):
+                    data[key] = {}
+            data["conflicts"] = {
+                k: v for k, v in data["conflicts"].items()
+                if isinstance(v, dict) and isinstance(v.get("claims", []), list)
+            }
+            # facts / archived 里每条都应该是 dict；seeded 里每个桶都应该是 list
+            data["facts"] = {k: v for k, v in data["facts"].items() if isinstance(v, dict)}
+            data["archived"] = {
+                k: (v if isinstance(v, dict) else {"reason": str(v), "at": ""})
+                for k, v in data["archived"].items()
+            }
+            data["seeded"] = {
+                k: [x for x in v] if isinstance(v, list) else []
+                for k, v in data["seeded"].items()
+            }
             return data
         # 兼容旧格式：顶层就是 fact_key -> {claims, resolved}，可选 archived
         conflicts = {k: v for k, v in data.items()
                      if not k.startswith("_") and isinstance(v, dict) and "claims" in v}
         archived = data.get("archived") or data.get("_archived") or {}
+        if not isinstance(archived, dict):
+            archived = {}
+        seeded = data.get("seeded") if isinstance(data.get("seeded"), dict) else {}
         return {"conflicts": conflicts, "archived": archived, "facts": {},
-                "seeded": data.get("seeded") or {}}
+                "seeded": seeded}
 
     def _save_ledger(self):
-        with open(self.ledger_path, "w", encoding="utf-8") as f:
-            json.dump(self.ledger, f, ensure_ascii=False, indent=2)
+        """原子写：先写同目录临时文件再 os.replace，避免写到一半崩溃把账本截断。"""
+        parent = os.path.dirname(os.path.abspath(self.ledger_path))
+        os.makedirs(parent, exist_ok=True)
+        # 临时文件名带进程号：万一有并发写（比如两个脚本同时跑），不会互相踩同一个 .tmp
+        tmp = f"{self.ledger_path}.{os.getpid()}.tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.ledger, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, self.ledger_path)
+        except Exception:
+            # 写失败别留下半截临时文件
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except OSError:
+                pass
+            raise
+
+    def _save_or_rollback(self, ledger_before):
+        """落盘；失败就把内存账本回滚到 ledger_before 再抛出，保证内存和磁盘一致。"""
+        try:
+            self._save_ledger()
+        except Exception:
+            self.ledger = ledger_before
+            self.last_conflict = None
+            raise
 
     def _apply_ledger(self, hits):
         """检索结果过滤。

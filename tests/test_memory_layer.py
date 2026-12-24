@@ -12,6 +12,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -24,6 +25,20 @@ def make_packet(**kw):
     packet = {f: f"<{f}>" for f in HANDOFF_FIELDS}
     packet.update(kw)
     return packet
+
+
+class FailingMemorax(FakeMemorax):
+    """前 fail_times 次写入直接抛错，用来验证写入失败时账本不留半截状态。"""
+
+    def __init__(self, fail_times=1):
+        super().__init__()
+        self.fail_times = fail_times
+
+    def add_and_wait(self, *args, **kwargs):
+        if self.fail_times > 0:
+            self.fail_times -= 1
+            raise RuntimeError("模拟 MemoraX 写入失败")
+        return super().add_and_wait(*args, **kwargs)
 
 
 class MemoryLayerTest(unittest.TestCase):
@@ -493,6 +508,203 @@ class MemoryLayerTest(unittest.TestCase):
         self.assertTrue(all(h["app_id"] == "t7-agent-memory" for h in hits))
         _, _, _, filters = self.fake.calls[-1]
         self.assertIn({"app_id": {"eq": "t7-agent-memory"}}, filters["and"])
+
+    # ---- 第三轮自查：健壮性 / 失败回滚 / 边界输入 ----
+    def test_corrupt_ledger_falls_back_to_empty_with_backup(self):
+        """账本文件坏了不能把演示直接打崩：另存 .broken-* 备份，空账本继续跑。"""
+        tmp = tempfile.mkdtemp()
+        path = os.path.join(tmp, "conflict_ledger.json")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("{ 这不是合法 JSON")
+        store = MemoryStore(client=self.fake, ledger_path=path)
+        self.assertEqual(store.ledger, {"conflicts": {}, "archived": {}, "facts": {}, "seeded": {}})
+        backups = [n for n in os.listdir(tmp) if n.startswith("conflict_ledger.json.broken-")]
+        self.assertEqual(len(backups), 1)
+        # 备份里保留原始坏内容，方便事后排查
+        with open(os.path.join(tmp, backups[0]), encoding="utf-8") as f:
+            self.assertIn("这不是合法 JSON", f.read())
+        # 空账本还能继续正常写入并落盘
+        store.write_core("坏账本恢复后写的事实", agent_id="pm", session_id="s1",
+                         fact_key="after_recover", claim="ok")
+        self.assertIn("after_recover", store.ledger["facts"])
+        self.assertTrue(os.path.exists(path))
+
+    def test_ledger_with_wrong_field_types_is_normalized(self):
+        """账本被手改坏了字段类型（conflicts 不是 dict 等），加载后也要能安全使用。"""
+        tmp = tempfile.mkdtemp()
+        path = os.path.join(tmp, "conflict_ledger.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"conflicts": [], "archived": "oops", "facts": None, "seeded": 3}, f)
+        store = MemoryStore(client=self.fake, ledger_path=path)
+        self.assertEqual(store.ledger["conflicts"], {})
+        self.assertEqual(store.ledger["archived"], {})
+        self.assertEqual(store.list_facts(), [])
+        self.assertEqual(store.ledger_snapshot()["summary"]["facts_count"], 0)
+
+    def test_ledger_nested_wrong_types_are_normalized(self):
+        """嵌套字段类型坏了（facts 条目不是 dict、archived 是字符串、seeded 桶不是 list）也不炸。"""
+        tmp = tempfile.mkdtemp()
+        path = os.path.join(tmp, "conflict_ledger.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({
+                "conflicts": {"budget": {"claims": "坏", "resolved": None}},
+                "archived": {"users": "旧格式原因"},
+                "facts": {"users": "坏条目", "ok": {"written_at": "2026-12-01T08:00:00Z",
+                                                    "claim": "x"}},
+                "seeded": {"demo": "不是列表", "good": ["a"]},
+            }, f)
+        store = MemoryStore(client=self.fake, ledger_path=path)
+        self.assertEqual(store.ledger["conflicts"], {})       # claims 不是 list 的条目被丢掉
+        self.assertEqual(store.ledger["archived"]["users"]["reason"], "旧格式原因")
+        self.assertEqual([f["fact_key"] for f in store.list_facts()], ["ok"])
+        self.assertEqual(store.ledger["seeded"]["demo"], [])
+        self.assertTrue(store.is_seeded("a", "good"))
+        # 后续写操作也正常
+        store.forget("ok", reason="测试")
+        store.mark_seeded("demo", "new_item")
+        self.assertTrue(store.is_archived("ok"))
+        self.assertTrue(store.is_seeded("new_item", "demo"))
+
+    def test_top_k_zero_or_negative_returns_empty(self):
+        """top_k 传 0/负数不能落进 Python 切片（hits[:-1] 会返回「除最后一条外全部」）。"""
+        self.assertEqual(self.store.search_core("预算", top_k=0), [])
+        self.assertEqual(self.store.search_core("预算", top_k=-1), [])
+        self.assertEqual(self.store.search_private("researcher", "草稿", top_k=-2), [])
+        self.assertEqual(self.store.read_handoff("pm", top_k=-1), [])
+        r = self.store.recall("pm", "预算 交接 草稿", top_k=-3)
+        self.assertEqual((r["core"], r["handoff"], r["private"]), ([], [], []))
+        # 非法字符串/None 退回默认 top_k=5（不抛异常、也不返回空）
+        self.assertEqual(len(self.store.search_core("预算", top_k="not-a-number")), 2)
+        self.assertEqual(len(self.store.search_core("预算", top_k=None)), 2)
+        # detect_conflict 也做规整
+        self.assertEqual(self.store.detect_conflict("budget", "8000", top_k=0), [])
+        self.assertEqual(len(self.store.detect_conflict("budget", "8000", top_k="x")), 1)
+
+    def test_write_core_failure_rolls_back_reopened_conflict(self):
+        """已裁决后再写不同说法，若 MemoraX 写入失败，内存账本必须回到「已裁决」原样。"""
+        self.store.write_core("预算 8000 元", agent_id="pm", session_id="s2",
+                              fact_key="budget", source="评审会", claim="8000")
+        self.store.resolve_conflict(fact_key="budget", winner_index=1, resolver="pm",
+                                    reason="评审会拍板", session_id="s2")
+        before = json.dumps(self.store.ledger, ensure_ascii=False, sort_keys=True)
+        self.store.client = FailingMemorax(fail_times=1)
+        with self.assertRaises(RuntimeError):
+            self.store.write_core("财务口径预算只有 5000 元", agent_id="writer", session_id="s4",
+                                  fact_key="budget", source="财务访谈", claim="5000")
+        self.assertIsNone(self.store.last_conflict)
+        self.assertEqual(json.dumps(self.store.ledger, ensure_ascii=False, sort_keys=True), before)
+        entry = self.store.get_conflict("budget")
+        self.assertEqual(entry["resolved"]["winner"], "8000")
+        self.assertEqual({c["claim"] for c in entry["claims"]}, {"3000", "8000"})
+        self.assertEqual(entry.get("history", []), [])
+        # 内存账本和磁盘账本一致
+        reloaded = MemoryStore(client=self.fake, ledger_path=self.ledger)
+        self.assertEqual(reloaded.ledger, self.store.ledger)
+
+    def test_write_core_failure_on_first_write_leaves_ledger_clean(self):
+        """首次写入（非重开）失败：facts 索引里不能多出这条。"""
+        self.store.client = FailingMemorax(fail_times=1)
+        with self.assertRaises(RuntimeError):
+            self.store.write_core("失败的新事实", agent_id="pm", session_id="s1",
+                                  fact_key="new_fact", claim="x")
+        self.assertNotIn("new_fact", self.store.ledger["facts"])
+        self.assertNotIn("new_fact", self.store.ledger["conflicts"])
+
+    def test_resolve_conflict_save_failure_rolls_back_memory(self):
+        """裁决记录写进 MemoraX 后本地账本落盘失败：内存回滚，重试仍可正常裁决。"""
+        self.store.record_conflict(fact_key="budget", claim="3000", source="访谈1", agent_id="researcher")
+        self.store.record_conflict(fact_key="budget", claim="8000", source="访谈2", agent_id="pm")
+        before = json.dumps(self.store.ledger, ensure_ascii=False, sort_keys=True)
+        with mock.patch.object(self.store, "_save_ledger", side_effect=OSError("磁盘满")):
+            with self.assertRaises(OSError):
+                self.store.resolve_conflict(fact_key="budget", winner_index=1, resolver="pm",
+                                            reason="评审会拍板", session_id="s2")
+        self.assertEqual(json.dumps(self.store.ledger, ensure_ascii=False, sort_keys=True), before)
+        self.assertIsNone(self.store.get_conflict("budget")["resolved"])
+        # 重试成功：账本记下裁决，检索只留当前这条裁决记录（上一次多写的那条被过滤掉）
+        entry = self.store.resolve_conflict(fact_key="budget", winner_index=1, resolver="pm",
+                                            reason="评审会拍板", session_id="s2")
+        self.assertEqual(entry["resolved"]["winner"], "8000")
+        hits = [h for h in self.store.search_core("预算", top_k=10)
+                if self.store._metadata(h).get("fact_key") == "budget"]
+        self.assertEqual(len(hits), 1)
+        self.assertTrue(self.store._is_resolution_hit(hits[0], "budget"))
+
+    def test_resolve_conflict_is_idempotent_and_rejects_silent_override(self):
+        """同一胜者重复裁决按幂等返回（不多写记录）；想改判必须重开冲突，不能悄悄覆盖。"""
+        self.store.record_conflict(fact_key="budget", claim="3000", source="访谈1", agent_id="researcher")
+        self.store.record_conflict(fact_key="budget", claim="8000", source="访谈2", agent_id="pm")
+        first = self.store.resolve_conflict(fact_key="budget", winner_index=1, resolver="pm",
+                                            reason="评审会拍板", session_id="s2")
+        n_mems = len(self.fake.mems)
+        again = self.store.resolve_conflict(fact_key="budget", winner_index=1, resolver="pm",
+                                            reason="评审会拍板", session_id="s2")
+        self.assertEqual(len(self.fake.mems), n_mems, "重复裁决不能多写一条裁决记录")
+        self.assertEqual(again["resolved"], first["resolved"])
+        # 不重开冲突就想改判 → 报错，原裁决保持不变
+        with self.assertRaises(ValueError):
+            self.store.resolve_conflict(fact_key="budget", winner_index=0, resolver="pm",
+                                        reason="改主意了", session_id="s3")
+        self.assertEqual(self.store.get_conflict("budget")["resolved"]["winner"], "8000")
+        # winner_index 非整数 → 明确的 ValueError（不是 TypeError）
+        with self.assertRaises(ValueError):
+            self.store.resolve_conflict(fact_key="budget", winner_index="abc", resolver="pm",
+                                        reason="x")
+
+    def test_forget_twice_keeps_first_at(self):
+        self.store.forget("users", reason="第一次")
+        at = self.store.ledger["archived"]["users"]["at"]
+        self.store.forget("users", reason="第二次")
+        self.assertEqual(self.store.ledger["archived"]["users"]["at"], at)
+        self.assertEqual(self.store.ledger["archived"]["users"]["reason"], "第二次")
+
+    def test_enforce_capacity_saves_ledger_once(self):
+        """批量淘汰只落盘一次，且淘汰结果完整写入磁盘。"""
+        for i in range(4):
+            self.store.write_core(f"事实 {i}", agent_id="writer", session_id="s1",
+                                  fact_key=f"f{i}", claim=f"c{i}")
+        with mock.patch.object(self.store, "_save_ledger",
+                               wraps=self.store._save_ledger) as spy:
+            evicted = self.store.enforce_capacity(max_facts=2)
+        self.assertEqual(evicted, ["budget", "users", "f0", "f1"])
+        self.assertEqual(spy.call_count, 1)
+        reloaded = MemoryStore(client=self.fake, ledger_path=self.ledger)
+        for k in evicted:
+            self.assertTrue(reloaded.is_archived(k))
+
+    def test_detect_conflict_ignores_pre_rebuild_records(self):
+        """遗忘→重建后，重建前的旧说法不能再被 detect_conflict 当成冲突旧说法。"""
+        self.store.forget("budget", reason="重新确认")
+        self.store.write_core("按新口径预算 6000 元", agent_id="pm", session_id="s3",
+                              fact_key="budget", source="复盘会", claim="6000")
+        others = self.store.detect_conflict("budget", "8000")
+        claims = [self.store._metadata(h).get("claim") for h in others]
+        self.assertNotIn("3000", claims)
+        self.assertEqual(claims, ["6000"])
+
+    def test_timestamp_minus_one_means_now(self):
+        """文档里 timestamp=-1 表示当前时间：written_at 不能变成 1970 年。"""
+        self.store.write_core("时间戳 -1 的事实", agent_id="pm", session_id="s1",
+                              fact_key="ts_minus_one", claim="now", check_conflict=False,
+                              timestamp_ms=-1)
+        written_at = self.store.ledger["facts"]["ts_minus_one"]["written_at"]
+        self.assertGreater(self.store._ts(written_at).year, 2020)
+
+    def test_snapshot_conflict_counts_exclude_archived_facts(self):
+        """已遗忘的事实不再计入未决/已裁决冲突数，和 list_facts 的口径对齐。"""
+        self.store.write_core("预算 8000 元", agent_id="pm", session_id="s2",
+                              fact_key="budget", source="评审会", claim="8000")
+        self.assertEqual(self.store.ledger_snapshot()["summary"]["open_conflicts"], 1)
+        self.store.resolve_conflict(fact_key="budget", winner_index=1, resolver="pm",
+                                    reason="评审会拍板", session_id="s2")
+        self.assertEqual(self.store.ledger_snapshot()["summary"]["resolved_conflicts"], 1)
+        self.store.forget("budget", reason="作废")
+        snap = self.store.ledger_snapshot()["summary"]
+        self.assertEqual(snap["resolved_conflicts"], 0)
+        self.assertEqual(snap["open_conflicts"], 0)
+        self.assertEqual(snap["facts_count"], 1)  # 只剩 users
+        # 但冲突条目本身还留在账本里备查（不是删掉了）
+        self.assertIn("budget", self.store.ledger["conflicts"])
 
 
 if __name__ == "__main__":

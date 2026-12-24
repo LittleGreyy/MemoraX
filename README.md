@@ -93,7 +93,7 @@ scripts/
 常用命令（都不需要 Key）：
 
 ```bash
-python -m unittest tests.test_memory_layer -v   # 单元测试（34 个）
+python -m unittest tests.test_memory_layer -v   # 单元测试（47 个）
 python scripts/smoke_test.py --dry-run          # 全链路冒烟，假服务 + 临时账本
 python scripts/seed_history.py --list           # 看预置历史清单（不写）
 python scripts/seed_history.py --dry-run        # 假服务走一遍灌入，临时账本
@@ -108,6 +108,8 @@ python scripts/seed_history.py                  # 真写预置历史（幂等可
 
 账本 `conflict_ledger.json` 默认在仓库根目录（已 gitignore，是运行时状态）；冒烟脚本用独立的
 `conflict_ledger.smoke.json`（每次真跑前自动清空），和演示数据分开。
+账本是原子写（先写同目录临时文件再替换），写到一半崩溃不会把账本截断；万一账本文件读坏了
+（比如被手改坏），启动时会另存一份 `.broken-<时间戳>` 备份并以空账本继续跑，不会让演示直接崩。
 
 1 号已经把地基搭好。2 号、3 号不要直接碰 HTTP,统一调 `MemoryStore`:
 
@@ -127,10 +129,10 @@ memory = store.recall("pm", "预算")          # 一次拿回 core / handoff / p
 - `store.write_core(..., fact_key=, claim=)` — 带 `fact_key` 时**自动**查同 key 的不同说法并登记进账本；有冲突时 `store.last_conflict` 就是账本条目（`None` 表示没有）。灌数据不想多一次检索可传 `check_conflict=False`
 - `store.detect_conflict(fact_key, claim)` — 只查不登记，返回旧说法列表
 - `store.record_conflict(fact_key=, claim=, source=, agent_id=)` — 手动登记一条说法（同一说法去重）
-- `store.resolve_conflict(fact_key=, winner_index=, resolver=, reason=, session_id=)` — 裁决定胜负，把结果写成一条带 `supersedes` 的新记忆；裁决后如果又出现**不同**说法会重开一轮冲突（上一轮归档到 `history`），如果又出现**相同**说法不算冲突、照常可见
-- `store.forget(fact_key)` / `store.enforce_capacity(max_facts=)` — 软删除 / 超容量淘汰最旧（按 fact_key 计，上限 30）
+- `store.resolve_conflict(fact_key=, winner_index=, resolver=, reason=, session_id=)` — 裁决定胜负，把结果写成一条带 `supersedes` 的新记忆；裁决后如果又出现**不同**说法会重开一轮冲突（上一轮归档到 `history`），如果又出现**相同**说法不算冲突、照常可见。**重复裁决同一胜者按幂等返回（不会多写记录）；想改判必须先写入或登记不同说法重开冲突**，不能直接覆盖上一轮裁决
+- `store.forget(fact_key)` / `store.enforce_capacity(max_facts=)` — 软删除 / 超容量淘汰最旧（按 fact_key 计，上限 30）；`enforce_capacity` 批量淘汰只落盘一次
 - `store.list_facts()` — 可见事实列表（每条带 `status`: active / conflict / resolved，`preset` 标记预置，`claims` 冲突两边说法）
-- `store.ledger_snapshot()` — 账本只读快照 + `summary`（事实数、未决/已裁决冲突数、已遗忘数、容量、预置条数）
+- `store.ledger_snapshot()` — 账本只读快照 + `summary`（事实数、未决/已裁决冲突数、已遗忘数、容量、预置条数）；已遗忘的事实不计入冲突统计，和 `list_facts` 口径一致
 - `store.can_read(agent_id, hit)` — 读权限校验（核心所有人可读，私有仅本人，交接包仅接手方）
 - `store.mark_seeded(seed_name, item)` / `store.is_seeded(item)` — 预置历史声明，答辩对账用
 - `store.recall(agent_id, query)` — 2 号首选：一次返回 `{"core": [...], "handoff": [...], "private": [...]}`

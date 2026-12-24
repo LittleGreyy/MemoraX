@@ -7,11 +7,13 @@
 - 返回条数不做 top_k 截断（文档说 top_k 是每路召回数、两路合计可达 2*top_k）
 """
 
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
+import urllib.error
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -19,6 +21,23 @@ sys.path.insert(0, ROOT)
 
 from src.memory_store import MemoryStore, HANDOFF_FIELDS, abs_time, iso_from_ms  # noqa: E402
 from src.fake_memorax import FakeMemorax  # noqa: E402
+from src.memorax_client import MemoraxClient  # noqa: E402
+
+
+class _Resp:
+    """最小化的 urlopen 响应对象（支持 with 和 read）。"""
+
+    def __init__(self, payload):
+        self._body = json.dumps(payload).encode("utf-8")
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
 
 
 def make_packet(**kw):
@@ -91,6 +110,12 @@ class MemoryLayerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.write_handoff(from_agent="pm", to_agent="writer",
                                      session_id="s1", packet={"task": "缺字段"})
+        with self.assertRaises(ValueError):
+            self.store.write_handoff(from_agent="pm", to_agent="", session_id="s1",
+                                     packet=make_packet())
+        with self.assertRaises(ValueError):
+            self.store.write_handoff(from_agent="pm", to_agent="writer", session_id="s1",
+                                     packet=None)
 
     # ---- 冲突 ----
     def test_detect_conflict(self):
@@ -320,7 +345,9 @@ class MemoryLayerTest(unittest.TestCase):
         mem = self.fake.mems[-1]
         self.assertEqual(mem["timestamp_ms"], ts)
         self.assertEqual(mem["metadata"]["written_at"], iso_from_ms(ts))
-        self.assertEqual(mem["created_at"], iso_from_ms(ts))
+        # 假服务按文档建模：请求级 timestamp 进 event_created_at，created_at 是服务端当前时间
+        self.assertEqual(mem["metadata"]["event_created_at"], iso_from_ms(ts))
+        self.assertNotEqual(mem["created_at"], iso_from_ms(ts))
         # 不传还是当前时间，Fake 收到 None
         self.store.write_core("现在的事实", agent_id="researcher", session_id="s1",
                               fact_key="now_note", claim="now_note", check_conflict=False)
@@ -705,6 +732,186 @@ class MemoryLayerTest(unittest.TestCase):
         self.assertEqual(snap["facts_count"], 1)  # 只剩 users
         # 但冲突条目本身还留在账本里备查（不是删掉了）
         self.assertIn("budget", self.store.ledger["conflicts"])
+
+    # ---- 第四轮自查：对齐真实 API 行为（event_created_at / 响应校验 / 重试策略） ----
+    def test_resolution_survives_same_timestamp_rounds(self):
+        """两轮裁决时间戳撞车（补记历史时都传同一时间）也不能互相冒充：靠 resolution_id 认。"""
+        ts = 1796112000000
+        self.store.write_core("预算 8000 元", agent_id="pm", session_id="s2",
+                              fact_key="budget", source="评审会", claim="8000")
+        self.store.resolve_conflict(fact_key="budget", winner_index=1, resolver="pm",
+                                    reason="评审会拍板", session_id="s2", timestamp_ms=ts)
+        # 财务又说 5000 → 重开一轮
+        self.store.write_core("财务口径预算只有 5000 元", agent_id="writer", session_id="s4",
+                              fact_key="budget", source="财务访谈", claim="5000")
+        entry = self.store.get_conflict("budget")
+        idx = next(i for i, c in enumerate(entry["claims"]) if c["claim"] == "5000")
+        # 第二轮裁决故意用同一个时间戳
+        self.store.resolve_conflict(fact_key="budget", winner_index=idx, resolver="pm",
+                                    reason="财务数据为准", session_id="s4", timestamp_ms=ts)
+        hits = [h for h in self.store.search_core("预算", top_k=10)
+                if self.store._metadata(h).get("fact_key") == "budget"]
+        # 只剩当前这一轮的裁决记录（采纳 5000），上一轮的旧裁决记录不能混进来
+        self.assertEqual(len(hits), 1)
+        self.assertIn("5000", hits[0]["memory"])
+        self.assertTrue(self.store._is_resolution_hit(hits[0], "budget"))
+
+    def test_resolve_conflict_manual_claim_gets_facts_index(self):
+        """冲突是手动 record_conflict 登记的（没走过 write_core）：裁决后 list_facts 也要能看到。"""
+        self.store.record_conflict(fact_key="manual_fact", claim="A", source="甲", agent_id="pm")
+        self.store.record_conflict(fact_key="manual_fact", claim="B", source="乙", agent_id="writer")
+        self.assertNotIn("manual_fact", self.store.ledger["facts"])
+        self.store.resolve_conflict(fact_key="manual_fact", winner_index=1, resolver="pm",
+                                    reason="乙更可靠", session_id="s2")
+        facts = {f["fact_key"]: f for f in self.store.list_facts()}
+        self.assertIn("manual_fact", facts)
+        self.assertEqual(facts["manual_fact"]["status"], "resolved")
+        self.assertEqual(facts["manual_fact"]["claim"], "B")
+        self.assertEqual(self.store.ledger_snapshot()["summary"]["resolved_conflicts"], 1)
+
+    def test_stale_consistent_record_hidden_after_rejudged_round(self):
+        """上一轮胜者的「一致说法」记录，在重开并改判后不能再显示（否则又变两条矛盾说法）。"""
+        self.store.write_core("预算 8000 元", agent_id="pm", session_id="s2",
+                              fact_key="budget", source="评审会", claim="8000")
+        self.store.resolve_conflict(fact_key="budget", winner_index=1, resolver="pm",
+                                    reason="评审会拍板", session_id="s2")
+        # 裁决后 pm 又写了一条与胜者一致的话（带 resolution_consistent=True）
+        self.store.write_core("评审会确认预算 8000 元", agent_id="pm", session_id="s3",
+                              fact_key="budget", source="评审会", claim="8000")
+        # 财务又提出 5000 → 重开一轮 → 改判 5000
+        self.store.write_core("财务口径预算只有 5000 元", agent_id="writer", session_id="s4",
+                              fact_key="budget", source="财务访谈", claim="5000")
+        entry = self.store.get_conflict("budget")
+        idx = next(i for i, c in enumerate(entry["claims"]) if c["claim"] == "5000")
+        self.store.resolve_conflict(fact_key="budget", winner_index=idx, resolver="pm",
+                                    reason="财务数据为准", session_id="s4")
+        texts = [h["memory"] for h in self.store.search_core("预算", top_k=10)
+                 if self.store._metadata(h).get("fact_key") == "budget"]
+        self.assertEqual(len(texts), 1, texts)
+        self.assertIn("5000", texts[0])
+        # 上一轮那条「评审会确认预算 8000 元」不能再出现（裁决正文里提到旧说法是正常的）
+        self.assertFalse(any("评审会确认预算" in t for t in texts), texts)
+
+    def test_empty_or_overlong_query_is_safe(self):
+        """空/空白 query 直接返回空（服务端会 422）；超长 query 截到文档上限 1024 字符。"""
+        self.assertEqual(self.store.search_core("   "), [])
+        self.assertEqual(self.store.search_core(None), [])
+        self.assertEqual(self.store.search_private("researcher", ""), [])
+        self.assertEqual(self.store.detect_conflict("budget", "  "), [])
+        n_calls = len(self.fake.calls)
+        self.store.search_core("a" * 3000)
+        _, _, _, _ = self.fake.calls[-1]
+        self.assertGreater(len(self.fake.calls), n_calls)
+        # 传给服务端的 query 已截断（假服务不校验长度，这里直接检查规整函数）
+        self.assertEqual(len(self.store._norm_query("a" * 3000)), 1024)
+        self.assertEqual(self.store._norm_query("  预算  "), "预算")
+
+    def test_invalid_timestamp_and_empty_content_rejected_before_network(self):
+        """timestamp_ms 不是 13 位毫秒或 -1、正文为空：本地直接 ValueError，不浪费一次写入。"""
+        n_mems = len(self.fake.mems)
+        for bad_ts in (0, 123, 10**16, "abc", 1796112000):
+            with self.assertRaises(ValueError):
+                self.store.write_core("事实", agent_id="pm", session_id="s1",
+                                      fact_key="bad_ts", claim="x", check_conflict=False,
+                                      timestamp_ms=bad_ts)
+        with self.assertRaises(ValueError):
+            self.store.write_core("   ", agent_id="pm", session_id="s1",
+                                  fact_key="blank", claim="x", check_conflict=False)
+        with self.assertRaises(ValueError):
+            self.store.write_private("pm", "", session_id="s1")
+        self.assertEqual(len(self.fake.mems), n_mems)
+        # 合法边界值仍然可以写
+        self.store.write_core("合法时间", agent_id="pm", session_id="s1",
+                              fact_key="ok_ts", claim="x", check_conflict=False,
+                              timestamp_ms=10**12)
+        self.assertEqual(len(self.fake.mems), n_mems + 1)
+
+    def test_search_falls_back_to_event_created_at_when_written_at_missing(self):
+        """服务端把 metadata 抽丢了：排序时间要能退回 event_created_at，再退回 created_at。"""
+        hit_event = {"memory": "旧事件", "created_at": abs_time(),
+                     "metadata": {"event_created_at": "2026-12-01T08:00:00Z"}}
+        hit_plain = {"memory": "新事件", "created_at": "2026-12-02T08:00:00Z", "metadata": {}}
+        self.assertLess(self.store._sort_time(hit_event), self.store._sort_time(hit_plain))
+        self.assertEqual(self.store._sort_time(hit_event), self.store._ts("2026-12-01T08:00:00Z"))
+
+
+class MemoraxClientTest(unittest.TestCase):
+    """MemoraxClient 的请求体/响应校验/重试策略（不连网，mock urlopen）。"""
+
+    def setUp(self):
+        self.client = MemoraxClient(api_key="test-key", base_url="https://example.invalid")
+
+    def test_add_body_has_documented_fields_and_request_timestamp(self):
+        captured = {}
+
+        def fake_urlopen(req, timeout=None):
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return _Resp({"success": True, "data": {"task_id": "t-1"}})
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            task_id = self.client.add("u1", "内容", agent_id="pm", session_id="s1",
+                                      app_id="app", timestamp_ms=1796112000000,
+                                      metadata={"domain": "core"})
+        self.assertEqual(task_id, "t-1")
+        body = captured["body"]
+        self.assertEqual(body["timestamp"], 1796112000000)   # 请求级事件时间
+        self.assertEqual(body["messages"][0]["timestamp"], 1796112000000)
+        self.assertNotIn("mem_type", body)                  # 文档里没有这个参数
+        self.assertEqual(body["async_mode"], True)
+        self.assertEqual(body["metadata"], {"domain": "core"})
+
+    def test_add_without_timestamp_does_not_send_request_timestamp(self):
+        captured = {}
+
+        def fake_urlopen(req, timeout=None):
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return _Resp({"success": True, "data": {"task_id": "t-1"}})
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            self.client.add("u1", "内容", agent_id="pm", session_id="s1", app_id="app")
+        self.assertNotIn("timestamp", captured["body"])
+        self.assertIsInstance(captured["body"]["messages"][0]["timestamp"], int)
+
+    def test_add_rejects_response_without_task_id(self):
+        with mock.patch("urllib.request.urlopen", return_value=_Resp({"success": True, "data": {}})):
+            with self.assertRaises(RuntimeError):
+                self.client.add("u1", "内容", agent_id="pm", session_id="s1", app_id="app")
+
+    def test_success_false_payload_raises(self):
+        payload = {"success": False, "error": {"code": "quota_exceeded", "message": "额度不足"}}
+        with mock.patch("urllib.request.urlopen", return_value=_Resp(payload)):
+            with self.assertRaises(RuntimeError):
+                self.client.search("u1", "查询")
+
+    def test_get_retries_on_5xx_but_post_does_not(self):
+        calls = {"n": 0}
+
+        def flaky_get(req, timeout=None):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise urllib.error.HTTPError(req.full_url, 503, "busy", {}, io.BytesIO(b"busy"))
+            return _Resp({"success": True, "data": {"status": "success"}})
+
+        with mock.patch("urllib.request.urlopen", side_effect=flaky_get), \
+                mock.patch("time.sleep"):
+            self.assertTrue(self.client.wait("t-1", timeout=5, interval=0.01))
+        self.assertEqual(calls["n"], 2)
+
+        def always_500(req, timeout=None):
+            raise urllib.error.HTTPError(req.full_url, 500, "boom", {}, io.BytesIO(b"boom"))
+
+        with mock.patch("urllib.request.urlopen", side_effect=always_500), \
+                mock.patch("time.sleep"):
+            with self.assertRaises(RuntimeError):
+                self.client.add("u1", "内容", agent_id="pm", session_id="s1", app_id="app")
+
+    def test_wait_failed_status_includes_error_detail(self):
+        payload = {"success": True, "data": {"status": "failed", "error": "内容过长"}}
+        with mock.patch("urllib.request.urlopen", return_value=_Resp(payload)), \
+                mock.patch("time.sleep"):
+            with self.assertRaises(RuntimeError) as ctx:
+                self.client.wait("t-1", timeout=5, interval=0.01)
+        self.assertIn("内容过长", str(ctx.exception))
 
 
 if __name__ == "__main__":

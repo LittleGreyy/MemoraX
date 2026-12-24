@@ -64,17 +64,29 @@ class MemoraxClient:
             req = urllib.request.Request(self.base + path, data=data, headers=self.headers, method=method)
             try:
                 with urllib.request.urlopen(req, timeout=30) as resp:
-                    return json.loads(resp.read().decode("utf-8"))
+                    result = json.loads(resp.read().decode("utf-8"))
+                    # 文档：错误响应也可能带 success=false + error（HTTP 状态未必非 200）
+                    if isinstance(result, dict) and result.get("success") is False:
+                        raise RuntimeError(f"接口返回失败: {result.get('error') or result}")
+                    return result
             except urllib.error.HTTPError as exc:
                 detail = exc.read().decode("utf-8", "replace")
-                # 只在明确被限流（429）时退避重试；其它错误直接抛，避免重复写入
-                if exc.code == 429 and attempt < retries - 1:
+                # 429 限流：所有请求都可以退避重试；
+                # 5xx 只对幂等的 GET（查任务状态）重试，POST 写入重试可能重复写一条记忆
+                retryable = exc.code == 429 or (method == "GET" and exc.code in (500, 502, 503, 504))
+                if retryable and attempt < retries - 1:
                     last_error = exc
                     time.sleep(1.0 * (attempt + 1))
                     continue
                 raise RuntimeError(f"HTTP {exc.code}: {detail}") from exc
-            except urllib.error.URLError as exc:
-                raise RuntimeError(f"网络错误（{self.base} 连不上）: {exc.reason}") from exc
+            except (urllib.error.URLError, TimeoutError) as exc:
+                # 网络抖动：GET 可以安全重试；POST 直接报错，避免重复写入
+                if method == "GET" and attempt < retries - 1:
+                    last_error = exc
+                    time.sleep(1.0 * (attempt + 1))
+                    continue
+                reason = getattr(exc, "reason", exc)
+                raise RuntimeError(f"网络错误（{self.base} 连不上）: {reason}") from exc
         raise RuntimeError(f"重试 {retries} 次仍失败: {last_error}")
 
     def add(self, user_id, content, *, agent_id, session_id, app_id,
@@ -96,8 +108,15 @@ class MemoraxClient:
         }
         if metadata:
             body["metadata"] = metadata
+        if timestamp_ms is not None:
+            # 请求级事件时间（文档：写入 event_created_at 元数据）；不传就由服务端用当前时间
+            body["timestamp"] = int(timestamp_ms)
         result = self._call("POST", "/v1/memories/add", body)
-        return result["data"]["task_id"]
+        data = result.get("data") if isinstance(result, dict) else None
+        task_id = data.get("task_id") if isinstance(data, dict) else None
+        if not task_id:
+            raise RuntimeError(f"Add 响应里没有 data.task_id: {result}")
+        return task_id
 
     def wait(self, task_id, *, timeout=60, interval=1.5):
         """轮询任务状态，成功返回 True，失败或超时抛错。"""
@@ -109,7 +128,7 @@ class MemoraxClient:
             if status == "success":
                 return True
             if status == "failed":
-                raise RuntimeError(f"写入失败: {data}")
+                raise RuntimeError(f"写入失败: {data.get('error') or data}")
             time.sleep(interval)
         raise TimeoutError(f"轮询超时（{timeout}s），task_id={task_id}")
 

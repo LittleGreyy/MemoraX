@@ -11,9 +11,9 @@
 对照 MemoraX 开发者文档 v0.1.0 的几条硬约束（照文档改过）：
 - Add 没有 mem_type 参数！记忆分类是 MemoraX 自己抽的 categories，不是调用方写的。
   所以分域只能靠 user_id + metadata 打标，别往 add() 里传 mem_type。
-- Add 支持 metadata（任意键会存下来并在 Search 结果里原样返回），但 Search 的 filters
-  只认 agent_id / app_id / session_id / mem_type / created_at，不支持按自定义 metadata 键过滤。
-  因此 fact_key / domain / to_agent / claim 都是检索返回后在本层过滤。
+- Add 支持 metadata（文档说它是「扩展属性」，是否原样回传要以真服务为准，smoke_test 会实测），
+  但 Search 的 filters 只认 agent_id / app_id / session_id / mem_type / created_at，
+  不支持按自定义 metadata 键过滤。因此 fact_key / domain / to_agent / claim 都是检索返回后在本层过滤。
 - Search 的 top_k 是每路召回数量，返回条数最多可达 2*top_k；本层会自己截断到 top_k。
 - 裁决结果写成一条新记忆（metadata.supersedes=fact_key），旧说法不删，靠账本在检索时屏蔽。
 - 记忆容量有上限（CAPACITY），淘汰是软删除：账本记 archived，检索时过滤掉。
@@ -62,6 +62,7 @@ import copy
 import json
 import os
 import sys
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -101,10 +102,19 @@ def iso_from_ms(timestamp_ms):
 
 
 def written_at_for(timestamp_ms):
-    """写入时用的绝对时间：没传或传 -1（文档里 -1 表示当前时间）都用现在。"""
+    """写入时用的绝对时间：没传或传 -1（文档里 -1 表示当前时间）都用现在。
+
+    timestamp_ms 只接受 13 位毫秒整数或 -1（文档规定），其它值直接 ValueError。
+    """
     if timestamp_ms is None or timestamp_ms == -1:
         return abs_time()
-    return iso_from_ms(timestamp_ms)
+    try:
+        ts = int(timestamp_ms)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"timestamp_ms 必须是 13 位毫秒时间戳或 -1，收到 {timestamp_ms!r}") from exc
+    if ts != -1 and not 10**12 <= ts < 10**13:
+        raise ValueError(f"timestamp_ms 必须是 13 位毫秒时间戳或 -1，收到 {timestamp_ms!r}")
+    return iso_from_ms(ts)
 
 
 def private_user(agent_id):
@@ -266,6 +276,10 @@ class MemoryStore:
         top_k = self._norm_top_k(top_k)
         if top_k == 0:
             return []
+        query = self._norm_query(query)
+        if not query:
+            # 文档：query 须包含非空白字符（空串服务端会 422），本地直接返回空
+            return []
         hits = self._search(SHARED_USER, query, top_k=max(top_k * _CANDIDATE_FACTOR, 10),
                             agent_id=agent_id, session_id=session_id)
         # 交接包不是核心事实，别混进核心检索结果；extraction 丢了 domain 的按 core 兜底
@@ -301,6 +315,9 @@ class MemoryStore:
         top_k = self._norm_top_k(top_k)
         if top_k == 0:
             return []
+        query = self._norm_query(query)
+        if not query:
+            return []
         hits = self._search(private_user(agent_id), query, top_k=max(top_k * _CANDIDATE_FACTOR, 10))
         return hits[:top_k]
 
@@ -313,6 +330,8 @@ class MemoryStore:
         """
         if not isinstance(packet, dict):
             raise ValueError(f"packet 必须是 dict，收到的是 {type(packet).__name__}")
+        if not str(from_agent or "").strip() or not str(to_agent or "").strip():
+            raise ValueError("交接包的 from_agent / to_agent 不能为空")
         missing = [f for f in HANDOFF_FIELDS if f not in packet]
         if missing:
             raise ValueError(f"交接包缺字段: {missing}")
@@ -377,13 +396,16 @@ class MemoryStore:
         top_k = self._norm_top_k(top_k, default=10)
         if top_k == 0:
             return []
+        query = self._norm_query(claim)
+        if not query:
+            return []
         entry = self.ledger["conflicts"].get(fact_key)
         if entry and entry.get("resolved"):
             return []
         retired = self._retired_norms(entry) if entry else set()
         info = self.ledger["facts"].get(fact_key) or {}
         rebuilt_at = info.get("rebuilt_at")
-        hits = self._search(SHARED_USER, claim, top_k=max(top_k * 2, 10))
+        hits = self._search(SHARED_USER, query, top_k=max(top_k * 2, 10))
         others = []
         new_claim = self._norm(claim)
         for hit in hits:
@@ -460,9 +482,12 @@ class MemoryStore:
             f"取代旧说法：{loser_text}"
         )
         resolved_at = written_at_for(timestamp_ms)
+        # 每次裁决一个唯一 id：两轮裁决就算时间戳撞车（比如补记历史时都传同一个时间），
+        # 检索时也只认当前这一轮写下的那条裁决记录
+        resolution_id = uuid.uuid4().hex
         metadata = {
             "domain": "core", "fact_key": fact_key, "claim": winner["claim"],
-            "resolution": True, "supersedes": fact_key,
+            "resolution": True, "supersedes": fact_key, "resolution_id": resolution_id,
             "resolver": resolver, "reason": reason, "written_at": resolved_at,
         }
         if origin:
@@ -480,7 +505,18 @@ class MemoryStore:
             "winner_source": winner.get("source"),
             "resolver": resolver, "reason": reason, "at": resolved_at,
             "supersedes": fact_key, "resolution_task_id": task_id,
+            "resolution_id": resolution_id,
         }
+        # 冲突是手动 record_conflict 登记的（没走过 write_core）时 facts 索引里没有这条；
+        # 补上索引，list_facts / 容量统计 / 3 号可视化才能看到这条已裁决事实
+        if fact_key not in self.ledger["facts"]:
+            self.ledger["facts"][fact_key] = {
+                "written_at": resolved_at, "agent_id": winner.get("agent_id"),
+                "claim": winner["claim"], "source": winner.get("source"),
+                "origin": origin,
+                "preset": bool(str(origin or "").startswith("preset:")
+                               or self.is_seeded(fact_key)),
+            }
         # 裁决记录已经写进 MemoraX 了；万一本地账本落盘失败，把内存回滚到裁决前，
         # 让内存和磁盘保持一致（重试裁决时，上一次多写的那条裁决记录会被检索过滤掉）
         self._save_or_rollback(ledger_before)
@@ -636,6 +672,13 @@ class MemoryStore:
 
     # ---------- 内部工具 ----------
     @staticmethod
+    def _norm_query(query, limit=1024):
+        """规整检索词：去首尾空白、超长截到文档上限 1024 字符；空串返回 ""（调用方直接返回空结果）。"""
+        if query is None:
+            return ""
+        return str(query).strip()[:limit]
+
+    @staticmethod
     def _norm_top_k(value, default=5):
         """把 top_k 规整成非负整数。<=0 返回 0（调用方返回空列表，不能让它落到切片里）。"""
         try:
@@ -688,9 +731,14 @@ class MemoryStore:
         return entry
 
     def _add(self, user_id, content, *, agent_id, session_id, metadata, timestamp_ms=None):
+        if not str(content or "").strip():
+            raise ValueError("写入内容不能为空（文档要求正文须包含非空白字符）")
         kwargs = {}
         if timestamp_ms is not None:
-            kwargs["timestamp_ms"] = int(timestamp_ms)
+            ts = int(timestamp_ms)
+            if ts != -1 and not 10**12 <= ts < 10**13:
+                raise ValueError(f"timestamp_ms 必须是 13 位毫秒时间戳或 -1，收到 {timestamp_ms!r}")
+            kwargs["timestamp_ms"] = ts
         return self.client.add_and_wait(
             user_id, content, agent_id=agent_id, session_id=session_id,
             app_id=self.app_id, metadata=metadata, **kwargs,
@@ -813,9 +861,13 @@ class MemoryStore:
             if entry:
                 resolved = entry.get("resolved")
                 if resolved:
-                    # 已裁决：只留本轮裁决记录 + 裁决后写的、与胜者一致的话
-                    keep = (self._is_resolution_hit(hit, fact_key)
-                            or self._resolution_consistent(hit))
+                    # 已裁决：只留本轮裁决记录 + 裁决后写的、且与「当前胜者」一致的话。
+                    # 注意 resolution_consistent 记录可能是上一轮胜者说法写下的（比如上一轮裁决
+                    # 8000 后有人补了一句「确认 8000」，后来重开并改判 5000），这种必须剔除，
+                    # 否则会和新裁决同时出现在检索结果里，又变成两条矛盾说法。
+                    keep = self._is_resolution_hit(hit, fact_key) or (
+                        self._resolution_consistent(hit)
+                        and self._claim_of(hit) == self._norm(resolved.get("winner")))
                     if not keep:
                         continue
                 elif len(entry.get("claims", [])) >= 2:
@@ -886,9 +938,19 @@ class MemoryStore:
         if not resolved:
             return False
         meta = self._metadata(hit)
+        rid = meta.get("resolution_id")
+        if rid and resolved.get("resolution_id"):
+            # 首选唯一 id：时间戳相同的两轮裁决也不会互相冒充
+            return rid == resolved.get("resolution_id")
         if meta.get("written_at") and resolved.get("at"):
             return meta.get("written_at") == resolved.get("at")
-        return self._norm(meta.get("claim")) == self._norm(resolved.get("winner"))
+        # 兜底：metadata 被抽丢了也还能靠正文认出裁决记录（内容里带着胜者说法和裁决人）
+        winner = self._norm(resolved.get("winner"))
+        text = self._norm(hit.get("memory", ""))
+        if not winner or winner not in text:
+            return False
+        resolver = resolved.get("resolver")
+        return not resolver or self._norm(resolver) in text
 
     @staticmethod
     def _ts(value):
@@ -920,9 +982,10 @@ class MemoryStore:
 
     @classmethod
     def _sort_time(cls, hit):
-        """排序用时间：优先 metadata.written_at，退回服务端 created_at。返回 datetime 或 None。"""
+        """排序用时间：优先 metadata.written_at，其次 event_created_at，最后服务端 created_at。"""
         meta = cls._metadata(hit)
-        return cls._ts(meta.get("written_at") or hit.get("created_at"))
+        return cls._ts(meta.get("written_at") or meta.get("event_created_at")
+                       or hit.get("created_at"))
 
     @staticmethod
     def _handoff_target(hit):
@@ -946,7 +1009,8 @@ class MemoryStore:
     def _metadata(hit):
         for key in ("metadata", "meta", "extra"):
             value = hit.get(key) if isinstance(hit, dict) else None
-            # 文档说 metadata 原样返回；万一服务端把它序列化成 JSON 字符串也兜住
+            # 文档只把 metadata 叫「扩展属性」，不承诺原样回传；万一服务端把它序列化成
+            # JSON 字符串也兜住（真服务是否原样返回由 smoke_test 实测）
             if isinstance(value, str):
                 try:
                     value = json.loads(value)

@@ -64,6 +64,8 @@ MemoraX 公开接口目前只有三个:
 - **写入是异步的**,必须等 `status: success` 再检索,否则现场会搜出空结果。
 - **检索过滤只支持** `agent_id`、`app_id`、`session_id`、`mem_type`、`created_at`。自定义字段要在检索返回后由应用层过滤。
 - **Add 没有 `mem_type` 参数**（按开发者文档 v0.1.0 核对过）：记忆分类是 MemoraX 自己抽的 `categories`，不是调用方写的。所以域隔离用 `user_id` + `metadata` 打标，检索时本地过滤。
+- **请求级 `timestamp` 只写 `event_created_at`**：文档说「合法时间会用于写入的 `event_created_at` 元数据」，`created_at` 是服务端记录创建时间，不保证等于事件时间。所以预置历史的排序、重建屏蔽一律读 `metadata.written_at`（本地写入时已记下），再退回 `event_created_at` / `created_at`；smoke 里验证的是 `event_created_at`。
+- **`metadata` 是扩展属性，文档没承诺原样回传**：协议层的域隔离、冲突检测依赖 `metadata`（`fact_key` / `domain` / `claim` / `to_agent`）。`smoke_test.py` 真服务模式会实测 metadata 是否原样返回；若真服务不回传，需要改成正文标记兜底（已记在待验证清单）。
 - **时间一律转绝对时间入库**,「上周」「昨天」入库即失真。
 
 ## 红线
@@ -93,7 +95,7 @@ scripts/
 常用命令（都不需要 Key）：
 
 ```bash
-python -m unittest tests.test_memory_layer -v   # 单元测试（47 个）
+python -m unittest tests.test_memory_layer -v   # 单元测试（59 个）
 python scripts/smoke_test.py --dry-run          # 全链路冒烟，假服务 + 临时账本
 python scripts/seed_history.py --list           # 看预置历史清单（不写）
 python scripts/seed_history.py --dry-run        # 假服务走一遍灌入，临时账本

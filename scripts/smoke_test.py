@@ -182,8 +182,13 @@ def run(store, cleanup=None):
         g.ok(meta.get("written_at") == iso_from_ms(ts), "metadata.written_at 是传入的绝对时间",
              meta.get("written_at", ""))
         g.ok(meta.get("origin") == "preset:smoke", "metadata.origin 声明了预置来源")
-        g.ok(hits[0].get("created_at", "").startswith("2026-12-01"),
-             "服务端记录的 created_at 也落在传入时间（说明时间戳生效）",
+        # 文档：请求级 timestamp 写入的是 event_created_at；created_at 是服务端入库时间，
+        # 不保证落在过去（真实服务上 created_at 通常是现在），所以这里查 event_created_at
+        g.ok(str(meta.get("event_created_at", "")).startswith("2026-12-01"),
+             "event_created_at 落在传入的事件时间（说明 timestamp 生效）",
+             str(meta.get("event_created_at", "")))
+        g.ok(hits[0].get("created_at") and not str(hits[0].get("created_at")).startswith("1970"),
+             "服务端 created_at 是合法入库时间（不要求等于事件时间）",
              hits[0].get("created_at", ""))
     g.ok(any(f["fact_key"] == "smoke_preset" and f["preset"] for f in store.list_facts()),
          "list_facts 标出 preset=True")

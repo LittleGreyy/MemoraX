@@ -57,42 +57,51 @@
     '  for (int i = 0; i < 5; i++) { v += a * noise(p); p = p * 2.03 + vec2(13.7, 7.1); a *= 0.5; }',
     '  return v;',
     '}',
-    '',
-    // 深空星云：蓝紫主调 + 暖色尘埃（参考图里的星云底）
-    'vec3 nebula(vec3 d){',
-    '  float band = exp(-pow(dot(d, normalize(vec3(0.35, 0.82, -0.45))) * 2.2, 2.0));',
-    '  float n1 = fbm(d.xz * 2.6 + d.y * 1.3 + 3.1);',
-    '  float n2 = fbm(d.xy * 3.2 - d.z * 1.0 + 11.7);',
-    '  float n3 = fbm(d.yz * 1.8 + d.x * 0.9 + 27.3);',
-    '  vec3 c = vec3(0.10, 0.14, 0.42) * pow(n1, 3.2) * 0.55;',
-    '  c += vec3(0.30, 0.10, 0.46) * pow(n2, 3.6) * 0.55;',
-    '  c += vec3(0.55, 0.28, 0.12) * pow(n3, 4.0) * 0.35;',
-    '  return c * (0.18 + 0.82 * band);',
+    'float ridged(vec2 p){',
+    '  float v = 0.0, a = 0.5;',
+    '  for (int i = 0; i < 3; i++) { float n = 1.0 - abs(2.0 * noise(p) - 1.0); v += a * n * n; p = p * 2.07 + vec2(7.3, 3.1); a *= 0.5; }',
+    '  return v;',
     '}',
     '',
-    // 星空：四层星点 + 一条倾斜银河带
+    // 深空星云：蓝紫主调 + 暖色尘埃（参考图里的星云底）
     'vec3 starfield(vec3 d){',
     '  vec3 c = vec3(0.0);',
-    '  for (int k = 0; k < 4; k++) {',
-    '    float sc = 58.0 + float(k) * 76.0;',
+    '  for (int k = 0; k < 5; k++) {',
+    '    float sc = 46.0 + float(k) * 62.0;',
     '    vec3 q = d * sc;',
     '    vec3 id = floor(q);',
     '    vec3 f = fract(q) - 0.5;',
     '    float h = hash31(id + float(k) * 19.7);',
-    '    if (h > 0.980) {',
-    '      float s = smoothstep(0.42, 0.0, length(f));',
-    '      float tw = 0.58 + 0.42 * sin(uTime * (0.7 + h * 2.6) * uMotion + h * 40.0);',
-    '      vec3 tint = mix(vec3(0.70, 0.80, 1.0), vec3(1.0, 0.86, 0.70), hash31(id + 5.3));',
-    '      c += s * tw * (0.30 + 0.74 * hash31(id + 2.1)) * tint * (0.92 - 0.17 * float(k));',
+    '    float th = 0.955 + 0.008 * float(k);',
+    '    if (h > th) {',
+    '      float s = smoothstep(0.46, 0.0, length(f));',
+    '      float tw = 0.55 + 0.45 * sin(uTime * (0.6 + h * 2.4) * uMotion + h * 40.0);',
+    '      vec3 tint = mix(vec3(0.68, 0.78, 1.0), vec3(1.0, 0.86, 0.68), hash31(id + 5.3));',
+    '      tint = mix(tint, vec3(0.86, 0.74, 1.0), step(0.72, hash31(id + 9.1)) * 0.7);',
+    '      c += s * tw * (0.26 + 0.80 * hash31(id + 2.1)) * tint * (0.95 - 0.15 * float(k));',
     '    }',
     '  }',
-    '  float band = exp(-pow(dot(d, normalize(vec3(0.35, 0.82, -0.45))) * 2.4, 2.0));',
+    '  float band = exp(-pow(dot(d, normalize(vec3(0.35, 0.82, -0.45))) * 2.1, 2.0));',
     '  float gn = fbm(d.xz * 2.2 + d.y * 1.3);',
-    '  c += band * (0.10 + 0.18 * gn) * vec3(0.40, 0.46, 0.86) * 0.62;',
+    '  float gn2 = fbm(d.yz * 5.0 + 2.0);',
+    '  c += band * (0.08 + 0.22 * gn + 0.10 * gn2) * vec3(0.38, 0.44, 0.92) * 0.85;',
+    '  c += band * band * 0.16 * vec3(1.0, 0.72, 0.48) * gn;',
     '  return c;',
     '}',
     '',
-    // 吸积盘发光：开普勒差速 + 双螺旋臂 + 细丝（ridged noise）+ 白热内缘 + 多普勒集束
+    'vec3 nebula(vec3 d){',
+    '  float band = exp(-pow(dot(d, normalize(vec3(0.35, 0.82, -0.45))) * 2.2, 2.0));',
+    '  float n1 = fbm(d.xz * 2.4 + d.y * 1.3 + 3.1);',
+    '  float n2 = fbm(d.xy * 3.2 - d.z * 1.0 + 11.7);',
+    '  float n3 = fbm(d.yz * 1.8 + d.x * 0.9 + 27.3);',
+    '  float rg = ridged(vec2(d.xz.x * 3.6 + 5.0, d.y * 2.0) + d.xz.y * 1.1);',
+    '  vec3 c = vec3(0.10, 0.14, 0.46) * pow(n1, 2.8) * 0.75;',
+    '  c += vec3(0.34, 0.10, 0.52) * pow(n2, 3.2) * 0.72;',
+    '  c += vec3(0.60, 0.30, 0.12) * pow(n3, 3.6) * 0.45;',
+    '  c *= 0.55 + 0.9 * rg;',
+    '  return c * (0.20 + 0.80 * band);',
+    '}',
+    '',
     'vec4 diskEmission(vec3 hit, vec3 rd){',
     '  float r = length(hit.xz);',
     '  float t = clamp((r - DISK_IN) / (DISK_OUT - DISK_IN), 0.0, 1.0);',
@@ -145,7 +154,7 @@
     // 鼠标引力透镜：指针周围的光线被拉向指针（小黑洞式偏折）
     '  vec2 muv = (uMouse - 0.5 * uRes - uShift) / uRes.y / uZoom;',
     '  vec2 mdv = uv - muv;',
-    '  uv -= mdv * (uMouseK * 0.0022 / (dot(mdv, mdv) + 0.010));',
+    '  uv -= mdv * (uMouseK * 0.0011 / (dot(mdv, mdv) + 0.014));',
     '  vec3 ro = vec3(0.0, CAM_H, CAM_D);',
     '  vec3 fw = normalize(-ro);',
     '  vec3 rt = normalize(cross(fw, vec3(0.0, 1.0, 0.0)));',
@@ -335,20 +344,20 @@
       cx += (t.x - cx) * 0.10;
       cy += (t.y - cy) * 0.10;
       // 视差减弱：鼠标移动只让黑洞极轻微漂移
-      pointer.x += (pointer.tx - pointer.x) * 0.04;
-      pointer.y += (pointer.ty - pointer.y) * 0.04;
-      tShiftX = (cx - cssW / 2) - pointer.x * 7;
-      tShiftY = (cssH / 2 - cy) + pointer.y * 5;
-      shiftX += (tShiftX - shiftX) * 0.08;
-      shiftY += (tShiftY - shiftY) * 0.08;
+      pointer.x += (pointer.tx - pointer.x) * 0.025;
+      pointer.y += (pointer.ty - pointer.y) * 0.025;
+      tShiftX = (cx - cssW / 2) - pointer.x * 3;
+      tShiftY = (cssH / 2 - cy) + pointer.y * 2;
+      shiftX += (tShiftX - shiftX) * 0.05;
+      shiftY += (tShiftY - shiftY) * 0.05;
 
       mood.conflict += (mood.tConflict - mood.conflict) * 0.045;
       for (var i = 0; i < 3; i++) mood.tint[i] += (mood.tTint[i] - mood.tint[i]) * 0.035;
 
       // 鼠标引力透镜：位置平滑跟随 + 强度渐入渐出（灵敏度调低）
-      mouse.cx += (mouse.tx - mouse.cx) * 0.16;
-      mouse.cy += (mouse.ty - mouse.cy) * 0.16;
-      mouse.k += (mouse.tk - mouse.k) * 0.06;
+      mouse.cx += (mouse.tx - mouse.cx) * 0.09;
+      mouse.cy += (mouse.ty - mouse.cy) * 0.09;
+      mouse.k += (mouse.tk - mouse.k) * 0.035;
 
       gl.useProgram(prog);
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);

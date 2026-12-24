@@ -30,7 +30,14 @@
   var tlValue = 1e9;
   var tlPlaying = false;
   var geo = { cx: 0, cy: 0, shadowR: 0, orbitRx: 0 };
-  var orbit = { items: [], byId: {}, links: [], rings: [], prevStep: undefined };
+  var orbit = { items: [], byId: {}, links: [], rings: [], prevStep: undefined, assigned: {} };
+  var ASSIGN_KEY = 'memorax.orbit.assigned.v1';
+  function loadAssigned() {
+    try { orbit.assigned = JSON.parse(localStorage.getItem(ASSIGN_KEY) || '{}') || {}; } catch (e) { orbit.assigned = {}; }
+  }
+  function saveAssigned() {
+    try { localStorage.setItem(ASSIGN_KEY, JSON.stringify(orbit.assigned)); } catch (e) { /* 隐私模式忽略 */ }
+  }
   var mouseSX = -1e4, mouseSY = -1e4, mouseOn = false;
   var mpx = -1e4, mpy = -1e4;      // 平滑后的鼠标位置（轨道拖拽用）
 
@@ -95,6 +102,7 @@
     if (bh) { bh.setMotion(motion); bh.start(); }
     $('#motion-label').textContent = motion ? '动效 开' : '动效 关';
 
+    loadAssigned();
     initDust();
     bindUI();
     raf = requestAnimationFrame(frame);
@@ -123,6 +131,7 @@
       busy = true;
       api('/api/demo/reset', {}).then(function (j) {
         S = j.state; picked = null; tlValue = 1e9; tlPlaying = false; closePanel();
+        orbit.assigned = {}; saveAssigned();
         applyState(); toast('已重置到预置历史');
       }).catch(function (e) { toast(e.message, true); }).then(function () { busy = false; });
     });
@@ -132,6 +141,10 @@
     }, { passive: true });
     window.addEventListener('pointerleave', function () { mouseOn = false; });
     document.addEventListener('mouseleave', function () { mouseOn = false; });
+    window.addEventListener('pointerdown', function (ev) {
+      if (ev.target && ev.target.closest && ev.target.closest('button,a,input,textarea,select,.node')) return;
+      if (typeof burstSplat === 'function') burstSplat(10, ev.clientX, ev.clientY, 18, '196,214,255');
+    }, { passive: true });
     window.addEventListener('keydown', function (ev) {
       if (ev.key === 'Escape') { closePanel(); if (!$('#drawer').hidden) closeDrawer(); }
     });
@@ -390,7 +403,7 @@
   }
 
   /* ---------------- 轨道场景：按作者分扇区，整圈缓慢公转 ---------------- */
-  var W_ORBIT = 0.0072;                // 全局角速度（rad/s）：整圈约 14.5 分钟，很慢很稳
+  var W_ORBIT = 0.0042;                // 全局角速度（rad/s）：整圈约 25 分钟，很慢很稳
   var ORBIT_SCALE = 1.38;              // 轨道整体外扩：三环 = 阴影半径的 1.79 / 2.10 / 2.42 倍
   var D2R = Math.PI / 180;
   var K_RING = [1.30, 1.52, 1.75];
@@ -443,17 +456,20 @@
     var byAgent = { researcher: [], pm: [], writer: [] };
     facts.forEach(function (f) {
       if (f.fact_key === 'budget' && f.status === 'conflict') { conflictFact = f; return; }
-      (byAgent[f.agent_id] = byAgent[f.agent_id] || []).push(f);
+      // 已转交的节点按接手方扇区排（位置留在接手方旁边，不弹回原位）
+      var owner = (orbit.assigned && orbit.assigned[f.fact_key]) || f.agent_id;
+      (byAgent[owner] = byAgent[owner] || []).push(f);
     });
     ['researcher', 'pm', 'writer'].forEach(function (aid) {
       var list = byAgent[aid] || [];
       list.forEach(function (f, i) {
         var live = !f.preset;
+        var owner = (orbit.assigned && orbit.assigned[f.fact_key]) || f.agent_id;
         specs.push({
-          type: 'fact', id: 'fact-' + f.fact_key, agent: aid, ring: 1, w: W_ORBIT,
-          r: live ? 8.0 : 5.2, color: agColor(aid), label: live ? claimText(f) : '',
+          type: 'fact', id: 'fact-' + f.fact_key, agent: f.agent_id, owner: owner, ring: 1, w: W_ORBIT,
+          r: live ? 8.4 : 5.6, color: agColor(f.agent_id), label: live ? claimText(f) : '',
           live: live, fact: f, status: f.status || 'active',
-          base: sectorAngle(aid, i, list.length, 1.08)
+          base: sectorAngle(aid, i, list.length, 1.02)
         });
       });
     });
@@ -500,21 +516,37 @@
     if (n.type === 'agent') {
       // 行星：贴图球体（程序化地貌 + 球面光照）+ 大气辉光 + 双层行星环 + 中文 glyph
       var pr = r, tex = window.PlanetTex ? window.PlanetTex.planet(n.agent, pr) : '';
+      // 行星环：5 层同心椭圆（暗内环 / 亮主环 / 细缝 / 外细环 / 最外尘环），后半段被行星遮住
+      var ringDefs = [
+        { rx: 1.78, ry: 0.50, w: 1.1, op: 0.20, col: col },
+        { rx: 1.94, ry: 0.545, w: 3.2, op: 0.62, col: col },
+        { rx: 2.08, ry: 0.585, w: 1.0, op: 0.45, col: '#fff' },
+        { rx: 2.22, ry: 0.625, w: 1.6, op: 0.34, col: col },
+        { rx: 2.40, ry: 0.675, w: 0.8, op: 0.18, col: col }
+      ];
+      var ringBack = '', ringFront = '';
+      for (var ri = 0; ri < ringDefs.length; ri++) {
+        var rd = ringDefs[ri];
+        var rx = pr * rd.rx, ry = pr * rd.ry;
+        // 后半环（y<0 那半，行星后面）—— 用半椭圆路径
+        ringBack += '<path class="pring" d="M' + (-rx) + ',0 A' + rx + ',' + ry + ' 0 0 1 ' + rx + ',0" fill="none" stroke="' + rd.col + '" stroke-width="' + rd.w + '" opacity="' + (rd.op * 0.55).toFixed(2) + '" transform="rotate(-20)"></path>';
+        // 前半环（y>0 那半，行星前面）—— 更亮
+        ringFront += '<path class="pring" d="M' + (-rx) + ',0 A' + rx + ',' + ry + ' 0 0 0 ' + rx + ',0" fill="none" stroke="' + rd.col + '" stroke-width="' + rd.w + '" opacity="' + rd.op.toFixed(2) + '" transform="rotate(-20)"></path>';
+      }
       shapes =
         '<circle class="halo" cx="0" cy="0" r="' + (pr + 24) + '" fill="url(#hg-' + n.agent + ')" opacity=".9"></circle>' +
-        '<ellipse class="pring" cx="0" cy="0" rx="' + (pr * 1.98) + '" ry="' + (pr * 0.56) + '" fill="none" stroke="' + col + '" stroke-width="2.4" opacity=".55" transform="rotate(-22)"></ellipse>' +
-        '<ellipse class="pring pring-thin" cx="0" cy="0" rx="' + (pr * 2.32) + '" ry="' + (pr * 0.68) + '" fill="none" stroke="' + col + '" stroke-width=".9" opacity=".32" transform="rotate(-22)"></ellipse>' +
+        ringBack +
         (tex ? '<image href="' + tex + '" x="' + (-pr) + '" y="' + (-pr) + '" width="' + (pr * 2) + '" height="' + (pr * 2) + '" preserveAspectRatio="xMidYMid meet"></image>'
              : '<circle class="core" cx="0" cy="0" r="' + pr + '" fill="url(#pg-' + n.agent + ')"></circle>') +
-        '<circle cx="0" cy="0" r="' + pr + '" fill="none" stroke="' + col + '" stroke-width="1.1" opacity=".65"></circle>' +
-        '<circle cx="' + (-pr * 0.30) + '" cy="' + (-pr * 0.34) + '" r="' + (pr * 0.20) + '" fill="#fff" opacity=".30"></circle>';
-      texts = '<text class="glyph" text-anchor="middle" dy="7.5" font-size="20">' + esc(n.glyph) + '</text>' +
+        ringFront +
+        '<circle cx="0" cy="0" r="' + pr + '" fill="none" stroke="' + col + '" stroke-width="1.0" opacity=".55"></circle>';
+      texts = '<text class="glyph" text-anchor="middle" dy="7.5" font-size="19">' + esc(n.glyph) + '</text>' +
         '<text class="lbl" text-anchor="middle" y="' + (r + 25) + '">' + esc(AGENT_SHORT[n.agent]) + '</text>';
     } else if (n.type === 'private') {
       // 私有草稿：暗色岩石卫星（贴图）+ 虚线环
       var rtex = window.PlanetTex ? window.PlanetTex.rock(col, r, true) : '';
       shapes =
-        '<circle class="halo" cx="0" cy="0" r="' + (r + 8) + '" fill="' + col + '" opacity=".12"></circle>' +
+        '<circle class="halo" cx="0" cy="0" r="' + (r + 9) + '" fill="url(#hg-' + n.agent + ')" opacity=".8"></circle>' +
         '<ellipse cx="0" cy="0" rx="' + (r * 1.9) + '" ry="' + (r * 0.56) + '" fill="none" stroke="' + col + '" stroke-width="1" stroke-dasharray="3 3" opacity=".55" transform="rotate(-24)"></ellipse>' +
         (rtex ? '<image href="' + rtex + '" x="' + (-r) + '" y="' + (-r) + '" width="' + (r * 2) + '" height="' + (r * 2) + '"></image>'
               : '<circle class="core" cx="0" cy="0" r="' + r + '" fill="#0b1020" stroke="' + col + '" stroke-width="1.2"></circle>');
@@ -522,11 +554,17 @@
       // 小行星：岩石贴图球体（陨石坑）+ 外光晕；冲突说法带外圈光环
       var rr = r, ftex = window.PlanetTex ? window.PlanetTex.rock(col, rr, false) : '';
       shapes =
-        '<circle class="halo" cx="0" cy="0" r="' + (rr + 7) + '" fill="' + col + '" opacity=".20"></circle>' +
+        '<circle class="halo" cx="0" cy="0" r="' + (rr + 9) + '" fill="url(#ha-' + n.agent + ')" opacity=".85"></circle>' +
         (ftex ? '<image href="' + ftex + '" x="' + (-rr) + '" y="' + (-rr) + '" width="' + (rr * 2) + '" height="' + (rr * 2) + '"></image>'
               : '<circle class="core" cx="0" cy="0" r="' + rr + '" fill="url(#ag-' + n.agent + ')"></circle>') +
+        '<circle cx="' + (-rr * 0.28) + '" cy="' + (-rr * 0.30) + '" r="' + (rr * 0.30) + '" fill="#fff" opacity=".42"></circle>' +
+        '<path d="M' + (rr * 0.72) + ',' + (rr * 0.2) + ' A' + rr + ',' + rr + ' 0 0 0 ' + (rr * 0.2) + ',' + (rr * 0.72) + '" fill="none" stroke="rgba(0,0,0,.55)" stroke-width="1.6" stroke-linecap="round"></path>' +
         (n.type === 'claim' ? '<circle cx="0" cy="0" r="' + (rr + 4) + '" fill="none" stroke="' + col + '" stroke-width="1.4" opacity=".75"></circle>' : '');
-      if (n.label) texts = '<text class="lbl' + (n.type === 'claim' ? ' big' : '') + '" text-anchor="middle" y="' + (rr + 16) + '">' + esc(n.label) + '</text>';
+      if (n.label) {
+        // 现场节点标签错开：按 id 哈希给 0~3 档垂直偏移，避免聚在一起互相压住
+        var lv = n.type === 'claim' ? 0 : Math.round(hash(n.id + 'ly') * 3);
+        texts = '<text class="lbl' + (n.type === 'claim' ? ' big' : '') + '" text-anchor="middle" y="' + (rr + 16 + lv * 11) + '">' + esc(n.label) + '</text>';
+      }
     }
     g.innerHTML = '<line class="tail" x1="0" y1="0" x2="0" y2="0"></line><g class="dfm">' + shapes + '</g>' + texts;
     n.dfm = g.querySelector('.dfm');
@@ -563,6 +601,11 @@
         '<stop offset="22%" stop-color="' + c + '" stop-opacity="1"/>' +
         '<stop offset="70%" stop-color="' + c + '" stop-opacity=".85"/>' +
         '<stop offset="100%" stop-color="#04060e" stop-opacity=".82"/>' +
+        '</radialGradient>';
+      html += '<radialGradient id="ha-' + id + '" cx="50%" cy="50%" r="50%">' +
+        '<stop offset="0%" stop-color="' + c + '" stop-opacity=".40"/>' +
+        '<stop offset="45%" stop-color="' + c + '" stop-opacity=".14"/>' +
+        '<stop offset="100%" stop-color="' + c + '" stop-opacity="0"/>' +
         '</radialGradient>';
       html += '<radialGradient id="hg-' + id + '" cx="50%" cy="50%" r="50%">' +
         '<stop offset="0%" stop-color="' + c + '" stop-opacity=".34"/>' +
@@ -620,14 +663,26 @@
           if (n.el && n.el.parentNode) n.el.parentNode.removeChild(n.el);
           makeNodeEl(n);
         }
+        // 目标角变化（扇区重排 / 转交）：不瞬移，慢慢滑过去
+        if (n.type !== 'claim' && n.type !== 'agent') {
+          var dAng = normAng(sp.base - n.aTarget);
+          if (Math.abs(dAng) > 0.01) n.aTarget = n.aTarget + dAng;
+        }
         return;
       }
       n = sp;
       n.a = n.base;
+      n.aTarget = n.base;
+      n.delayT = 0;
       n.k = 1; n.ox = 0; n.oy = 0; n.vx = 0; n.vy = 0;
       n.pulse = 0; n.appear = 0; n.dying = 0; n.die = 0; n.sx = 0; n.sy = 0;
       n.ph = hash(n.id + 'ph') * Math.PI * 2;
-      if (n.type === 'fact') { n.a = pickAngle(n.agent, n.ring, n.base); n.pulse = 1; }
+      if (n.type === 'fact') {
+        var assignedOwner = orbit.assigned && orbit.assigned[n.fact.fact_key];
+        if (assignedOwner) { n.a = n.base; n.aTarget = n.base; n.owner = assignedOwner; }
+        else { n.a = pickAngle(n.owner || n.agent, n.ring, n.base); n.aTarget = n.a; }
+        n.pulse = 1;
+      }
       if (n.type === 'claim') {
         // 说法节点从 budget 事实节点的位置分裂出来，沿最短路径缓缓滑到钉扎位
         n.a = orbit.lastBudgetA !== undefined ? n.base + normAng(orbit.lastBudgetA - n.base) : n.base;
@@ -673,37 +728,63 @@
     if (orbit.prevStep !== undefined && S.step !== orbit.prevStep) {
       scheduleTransfer(orbit.items, orbit.prevStep, S.step);
       if (bh) bh.setMood({ flash: 0.45 });
+      // 转场点云：从黑洞中心向外喷一层高斯软斑（交接金色 / 冲突琥珀 / 裁决冷白）
+      if (typeof burstSplat === 'function') {
+        var cr = S.step === 2 ? '255,196,110' : (S.step === 3 ? '200,222,255' : '186,206,255');
+        burstSplat(90, geo.cx, geo.cy, geo.shadowR * 1.15, cr);
+      }
+      // 转交后重排扇区：节点按接手方重新排角度，aTarget 平滑滑过去并停住
+      reflowSectors();
     }
     orbit.prevStep = S.step;
     placeOrbit();
   }
 
-  /* 转交吸力曲线：0→1（进场 36%）→ 停住（14%，被收进 Agent）→ 缓缓归位（50%） */
-  function pullCurve(u) {
-    var e = function (x) { return x * x * (3 - 2 * x); };
-    if (u < 0.36) return e(u / 0.36);
-    if (u < 0.50) return 1;
-    return 1 - e((u - 0.50) / 0.50);
+  /* 扇区重排：按「接手方」把事实分回三个 Agent 的扇区，均匀排开；
+     只改 aTarget（tickFlow 平滑滑过去），不直接改 a，所以不会瞬移 */
+  function reflowSectors() {
+    var groups = { researcher: [], pm: [], writer: [] };
+    orbit.items.forEach(function (n) {
+      if (n.type !== 'fact' || n.dying) return;
+      var owner = (n.owner = orbit.assigned[n.fact.fact_key] || n.agent);
+      (groups[owner] = groups[owner] || []).push(n);
+    });
+    ['researcher', 'pm', 'writer'].forEach(function (aid) {
+      var list = groups[aid] || [];
+      list.sort(function (x, y) { return (x.fact.fact_key || '').localeCompare(y.fact.fact_key || ''); });
+      list.forEach(function (n, i) {
+        n.owner = aid;
+        n.base = sectorAngle(aid, i, list.length, 1.02);
+        // 目标角取最近等价角（避免绕整圈）
+        var d = normAng(n.base - n.aTarget);
+        n.aTarget = n.aTarget + d;
+      });
+    });
+    // 私有草稿不动（仍锁在各自作者外侧）
   }
 
+  /* 转交动效：不再瞬移、不再弹回 —— 节点被缓缓吸向接手方旁边，
+     到达后停在那里（orbit.assigned 记住接手方），整段用 4.2~5s 慢慢走完 */
   function scheduleTransfer(nodes, from, to) {
-    var mark = function (fn, agent, dur) {
-      nodes.filter(fn).forEach(function (n, i) {
-        n.pull = {
-          t: -i * 0.10, dur: dur + i * 0.05,     // 依次出发，像队列
-          agent: agent === 'self' ? n.agent : agent,
-          off: ((i % 5) - 2) * 0.09,             // 在 Agent 身边排成一小弧
-          k: 0
-        };
+    var send = function (fn, owner, stagger) {
+      var list = nodes.filter(fn);
+      list.forEach(function (n, i) {
+        // 落点：接手方扇区里给这条记忆留一个固定角度（按序号排开，不叠）
+        var idx = i;
+        n.mig = { t: -i * stagger, dur: 4.4 + i * 0.12, owner: owner, slot: idx };
+        n.pulse = 1;
+        if (n.fact) { orbit.assigned[n.fact.fact_key] = owner; saveAssigned(); }
       });
+      return list.length;
     };
     if (to === 1) {
-      // 交接：产品写的 6 条事实依次被吸向写作 Agent（收成一包），停一下再散回各自扇区
-      mark(function (n) { return n.type === 'fact' && n.agent === 'pm'; }, 'writer', 3.3);
+      // 交接：产品写的 6 条事实依次交给写作（落到写作 Agent 的扇区，停住）
+      send(function (n) { return n.type === 'fact' && n.agent === 'pm'; }, 'writer', 0.22);
     } else if (to === 4) {
-      // 结果变化：写作 Agent 把新口径写回核心
-      mark(function (n) { return n.type === 'fact' && (n.agent === 'writer' || n.live); }, 'writer', 3.0);
+      // 结果变化：写作 Agent 把新口径写回核心（现场节点归到写作扇区）
+      send(function (n) { return n.type === 'fact' && (n.agent === 'writer' || n.live); }, 'writer', 0.20);
     }
+    // 其余节点：扇区重排后平滑滑到新位置（tickFlow 里 aTarget 驱动，不瞬移）
   }
 
   /* 每帧运动：公转推进、转交吸力曲线、淡入淡出、鼠标引力拖拽（弹簧） */
@@ -715,7 +796,7 @@
       mpy += (mouseSY - mpy) * mf;
     }
     var step = Math.min(1.6, dt * 60);
-    var R = 150;   // 鼠标引力半径（px，调低灵敏度）
+    var R = 130;   // 鼠标引力半径（px，调低灵敏度）
     for (var i = orbit.items.length - 1; i >= 0; i--) {
       var n = orbit.items[i];
       if (n.dying) {
@@ -731,21 +812,26 @@
       }
       if (motion) {
         n.a += n.w * dt;
-        if (n.glide) {
-          n.a += (n.aTarget - n.a) * Math.min(1, dt * 1.5);
-          if (Math.abs(n.aTarget - n.a) < 0.004) { n.a = n.aTarget; n.glide = 0; }
-        }
-        if (n.pull) {
-          if (n.pull.t < 0) n.pull.t += dt;
+        n.aTarget += n.w * dt;
+        // 平滑滑向目标角：不瞬移，慢慢靠拢（转交 / 扇区重排 / 说法节点钉扎）
+        var dA = normAng(n.aTarget - n.a);
+        if (Math.abs(dA) > 0.0012) {
+          var rate = n.type === 'claim' ? 0.9 : 0.42;
+          n.a += dA * Math.min(1, dt * rate);
+          n.sliding = 1;
+        } else { n.a = n.aTarget; n.sliding = 0; }
+        // 转交过程：进度 0→1，用于轻微的向心收拢 + 高亮
+        if (n.mig) {
+          if (n.mig.t < 0) n.mig.t += dt;
           else {
-            n.pull.t += dt;
-            var u = n.pull.t / n.pull.dur;
-            if (u >= 1) n.pull = null;
-            else n.pull.k = pullCurve(u);
+            n.mig.t += dt;
+            var um = n.mig.t / n.mig.dur;
+            if (um >= 1) { n.mig = null; n.migK = 0; }
+            else n.migK = Math.sin(Math.PI * um);
           }
         }
-        if (n.pulse > 0.001) n.pulse *= Math.exp(-dt * 1.2); else n.pulse = 0;
-      } else if (n.pull) { n.pull = null; }
+        if (n.pulse > 0.001) n.pulse *= Math.exp(-dt * 1.0); else n.pulse = 0;
+      }
 
       // 鼠标引力：指针附近节点被缓缓拉过去，弹簧回位
       if (mouseOn) {
@@ -755,45 +841,97 @@
           var d = Math.sqrt(d2);
           var w = 1 - d / R;
           w = w * w * (n.type === 'agent' ? 0.35 : 1);
-          n.vx += (dx / d) * w * 2.8 * step;
-          n.vy += (dy / d) * w * 2.8 * step;
+          n.vx += (dx / d) * w * 1.7 * step;
+          n.vy += (dy / d) * w * 1.7 * step;
         }
       }
-      n.vx += (-n.ox * 0.045 - n.vx * 0.13) * step;
-      n.vy += (-n.oy * 0.045 - n.vy * 0.13) * step;
+      n.vx += (-n.ox * 0.030 - n.vx * 0.14) * step;
+      n.vy += (-n.oy * 0.030 - n.vy * 0.14) * step;
       n.ox += n.vx * step;
       n.oy += n.vy * step;
       var od = Math.hypot(n.ox, n.oy);
-      if (od > 42) { n.ox = n.ox / od * 42; n.oy = n.oy / od * 42; n.vx *= 0.5; n.vy *= 0.5; }
+      if (od > 30) { n.ox = n.ox / od * 30; n.oy = n.oy / od * 30; n.vx *= 0.5; n.vy *= 0.5; }
       if (Math.abs(n.ox) < 0.02 && Math.abs(n.vx) < 0.02) { n.ox = 0; n.vx = 0; }
       if (Math.abs(n.oy) < 0.02 && Math.abs(n.vy) < 0.02) { n.oy = 0; n.vy = 0; }
     }
   }
 
-  /* ---------------- 粒子层：绕黑洞缓慢旋转的星尘 + 偶尔划过的小流星 ---------------- */
-  var dust = { cv: null, ctx: null, w: 0, h: 0, dpr: 1, parts: [], meteors: [], t: 0 };
+  /* ---------------- 粒子层（高斯泼溅 + 点云）
+   * 1) 背景星点：600 颗远景星，按大小分三档，软边（径向渐变泼溅）
+   * 2) 绕黑洞星尘：420 颗，内快外慢公转，蓝/金/白三色
+   * 3) 轨道尘埃带：沿三条轨道撒 240 颗，贴着轨道慢慢转（呼应虚线轨迹）
+   * 4) 点云泼溅：随阶段/冲突/鼠标爆散的高斯软斑（转场时喷一层）
+   * 5) 流星：偶尔划过
+   * 全部走离屏缓存软点 sprite，绘制时 drawImage 贴（比逐个 arc 快一个量级）。
+   */
+  var dust = { cv: null, ctx: null, w: 0, h: 0, dpr: 1, parts: [], stars: [], belt: [], meteors: [], splats: [], t: 0, sprites: {} };
+
+  function makeSprite(rgb, size) {
+    // 高斯泼溅软点：中心亮、边缘按 exp(-r²) 衰减到 0
+    var key = rgb + '|' + size;
+    if (dust.sprites[key]) return dust.sprites[key];
+    var S = Math.ceil(size * 6);
+    var cv = document.createElement('canvas');
+    cv.width = S; cv.height = S;
+    var c = cv.getContext('2d');
+    var g = c.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+    g.addColorStop(0, 'rgba(' + rgb + ',1)');
+    g.addColorStop(0.18, 'rgba(' + rgb + ',0.72)');
+    g.addColorStop(0.42, 'rgba(' + rgb + ',0.26)');
+    g.addColorStop(0.72, 'rgba(' + rgb + ',0.07)');
+    g.addColorStop(1, 'rgba(' + rgb + ',0)');
+    c.fillStyle = g;
+    c.fillRect(0, 0, S, S);
+    dust.sprites[key] = cv;
+    return cv;
+  }
+
   function initDust() {
     var cv = $('#dust-canvas');
     if (!cv) return;
     dust.cv = cv; dust.ctx = cv.getContext('2d');
     resizeDust();
     window.addEventListener('resize', resizeDust);
-    // 把粒子画布放进离屏缓冲，按设备像素比渲染一次，之后只做坐标变换
-    dust.parts = [];
-    for (var i = 0; i < 170; i++) {
-      var ring = Math.random();
-      dust.parts.push({
-        a: Math.random() * Math.PI * 2,
-        r: 1.25 + Math.pow(Math.random(), 0.7) * 2.4,        // 相对阴影半径的轨道半径
-        w: (0.035 + Math.random() * 0.05) / (0.9 + ring), // 内圈快、外圈慢
-        sz: 0.5 + Math.random() * 1.5,
-        op: 0.12 + Math.random() * 0.4,
+    dust.parts = []; dust.stars = []; dust.belt = []; dust.meteors = []; dust.splats = [];
+    var i;
+    // 1) 背景星点（屏幕空间，缓慢视差漂移）
+    for (i = 0; i < 620; i++) {
+      dust.stars.push({
+        x: Math.random(), y: Math.random(),
+        sz: 0.35 + Math.pow(Math.random(), 2.2) * 1.5,
+        op: 0.16 + Math.random() * 0.55,
         ph: Math.random() * Math.PI * 2,
-        kind: Math.random() < 0.72 ? 0 : (Math.random() < 0.5 ? 1 : 2),  // 0 微尘 / 1 蓝光 / 2 金星
-        tw: 0.6 + Math.random() * 2.0
+        tw: 0.4 + Math.random() * 1.8,
+        rgb: Math.random() < 0.14 ? '255,214,160' : (Math.random() < 0.22 ? '176,196,255' : '214,222,240')
       });
     }
-    dust.meteors = [];
+    // 2) 绕黑洞星尘
+    for (i = 0; i < 420; i++) {
+      var rr = Math.random();
+      dust.parts.push({
+        a: Math.random() * Math.PI * 2,
+        r: 1.15 + Math.pow(Math.random(), 0.62) * 2.9,
+        w: (0.030 + Math.random() * 0.045) / (0.85 + rr * 0.9),
+        sz: 0.45 + Math.random() * 1.25,
+        op: 0.12 + Math.random() * 0.42,
+        ph: Math.random() * Math.PI * 2,
+        tw: 0.5 + Math.random() * 1.8,
+        rgb: Math.random() < 0.58 ? '205,216,244' : (Math.random() < 0.62 ? '150,186,255' : '255,206,142')
+      });
+    }
+    // 3) 轨道尘埃带（贴三条轨道）
+    for (i = 0; i < 240; i++) {
+      dust.belt.push({
+        ring: i % 3,
+        a: Math.random() * Math.PI * 2,
+        dr: (Math.random() - 0.5) * 0.035,
+        sz: 0.4 + Math.random() * 0.9,
+        op: 0.10 + Math.random() * 0.26,
+        ph: Math.random() * Math.PI * 2,
+        tw: 0.5 + Math.random() * 1.5,
+        rgb: ['160,196,255', '255,204,140', '150,226,206'][i % 3]
+      });
+    }
   }
   function resizeDust() {
     if (!dust.cv) return;
@@ -803,42 +941,96 @@
     dust.cv.height = Math.round(dust.h * dust.dpr);
     dust.ctx.setTransform(dust.dpr, 0, 0, dust.dpr, 0, 0);
   }
+  // 转场/冲突/鼠标点击时喷一层高斯软斑（点云泼溅）
+  function burstSplat(n, cx, cy, spread, rgb) {
+    for (var i = 0; i < n; i++) {
+      var a = Math.random() * Math.PI * 2, d = Math.random() * spread;
+      dust.splats.push({
+        x: cx + Math.cos(a) * d, y: cy + Math.sin(a) * d * 0.72,
+        vx: Math.cos(a) * (12 + Math.random() * 46), vy: Math.sin(a) * (8 + Math.random() * 34),
+        sz: 0.9 + Math.random() * 2.6, life: 0, max: 1.0 + Math.random() * 1.6,
+        rgb: rgb || (Math.random() < 0.55 ? '190,210,255' : (Math.random() < 0.5 ? '255,206,140' : '170,150,255'))
+      });
+    }
+    if (dust.splats.length > 260) dust.splats.splice(0, dust.splats.length - 260);
+  }
+
   function tickDust(dt) {
     if (!dust.ctx || !geo.orbitRx) return;
     var ctx = dust.ctx, w = dust.w, h = dust.h;
     ctx.clearRect(0, 0, w, h);
     if (!motion) return;
     dust.t += dt;
-    var cx = geo.cx, cy = geo.cy, R = geo.shadowR;
-    // 微尘：绕黑洞缓慢公转（内快外慢），随呼吸微闪
-    for (var i = 0; i < dust.parts.length; i++) {
-      var p = dust.parts[i];
-      var ang = p.a + dust.t * p.w;
+    var t = dust.t, cx = geo.cx, cy = geo.cy, R = geo.shadowR;
+    var i, p, sp;
+
+    // 1) 背景星点：极慢漂移 + 呼吸闪烁（高斯泼溅软点）
+    for (i = 0; i < dust.stars.length; i++) {
+      p = dust.stars[i];
+      var sx = ((p.x + t * 0.0016) % 1) * w;
+      var sy = ((p.y + t * 0.0009) % 1) * h;
+      var sa = p.op * (0.55 + 0.45 * Math.sin(t * p.tw + p.ph));
+      sp = makeSprite(p.rgb, p.sz);
+      var S1 = sp.width;
+      ctx.globalAlpha = sa;
+      ctx.drawImage(sp, sx - S1 / 2, sy - S1 / 2);
+    }
+    ctx.globalAlpha = 1;
+
+    // 2) 绕黑洞星尘：内快外慢公转 + 微闪
+    for (i = 0; i < dust.parts.length; i++) {
+      p = dust.parts[i];
+      var ang = p.a + t * p.w;
       var rad = p.r * R;
       var x = cx + Math.cos(ang) * rad;
-      var y = cy + Math.sin(ang) * rad * 0.66;
-      var tw = 0.55 + 0.45 * Math.sin(dust.t * p.tw + p.ph);
-      var a = p.op * tw * Math.min(1, p.sz / 1.1);
-      if (x < -20 || x > w + 20 || y < -20 || y > h + 20) continue;
-      var c = p.kind === 1 ? '150,185,255' : p.kind === 2 ? '255,205,140' : '205,215,240';
-      ctx.fillStyle = 'rgba(' + c + ',' + a.toFixed(3) + ')';
-      ctx.beginPath();
-      ctx.arc(x, y, p.sz, 0, 6.2832);
-      ctx.fill();
-      if (p.sz > 1.4) {
-        ctx.fillStyle = 'rgba(' + c + ',' + (a * 0.25).toFixed(3) + ')';
-        ctx.beginPath();
-        ctx.arc(x, y, p.sz * 2.8, 0, 6.2832);
-        ctx.fill();
-      }
+      var y = cy + Math.sin(ang) * rad * 0.68;
+      if (x < -24 || x > w + 24 || y < -24 || y > h + 24) continue;
+      var a = p.op * (0.55 + 0.45 * Math.sin(t * p.tw + p.ph));
+      sp = makeSprite(p.rgb, p.sz);
+      var S2 = sp.width;
+      ctx.globalAlpha = a;
+      ctx.drawImage(sp, x - S2 / 2, y - S2 / 2);
     }
-    // 流星：每隔 2.4~5s 从随机方向划过一条短亮线
-    if (Math.random() < dt * 0.42 && dust.meteors.length < 3) {
+    ctx.globalAlpha = 1;
+
+    // 3) 轨道尘埃带：贴着三条轨道（椭圆，随呼吸）
+    for (i = 0; i < dust.belt.length; i++) {
+      p = dust.belt[i];
+      var k = K_RING[p.ring], flat = FLAT_RING[p.ring];
+      var ang2 = p.a + t * W_ORBIT * 1.2;
+      var rx = R * ORBIT_SCALE * k * (1 + p.dr);
+      var bx = cx + Math.cos(ang2) * rx;
+      var by = cy + Math.sin(ang2) * rx * flat;
+      if (bx < -20 || bx > w + 20 || by < -20 || by > h + 20) continue;
+      sp = makeSprite(p.rgb, p.sz);
+      var S3 = sp.width;
+      ctx.globalAlpha = p.op * (0.6 + 0.4 * Math.sin(t * p.tw + p.ph));
+      ctx.drawImage(sp, bx - S3 / 2, by - S3 / 2);
+    }
+    ctx.globalAlpha = 1;
+
+    // 4) 高斯泼溅点云：向外扩散并淡出
+    for (i = dust.splats.length - 1; i >= 0; i--) {
+      p = dust.splats[i];
+      p.life += dt;
+      if (p.life > p.max) { dust.splats.splice(i, 1); continue; }
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      p.vx *= 0.985; p.vy *= 0.985;
+      var kk = 1 - p.life / p.max;
+      sp = makeSprite(p.rgb, p.sz * (1.4 + (1 - kk) * 2.4));
+      var S4 = sp.width;
+      ctx.globalAlpha = kk * 0.55;
+      ctx.drawImage(sp, p.x - S4 / 2, p.y - S4 / 2);
+    }
+    ctx.globalAlpha = 1;
+
+    // 5) 流星：偶尔划过
+    if (Math.random() < dt * 0.55 && dust.meteors.length < 3) {
       var ang0 = -0.35 - Math.random() * 0.5 + (Math.random() < 0.5 ? 0 : Math.PI);
-      var sp = 420 + Math.random() * 380;
+      var spd = 420 + Math.random() * 380;
       dust.meteors.push({
         x: Math.random() * w, y: Math.random() * h * 0.5,
-        vx: Math.cos(ang0) * sp, vy: Math.abs(Math.sin(ang0)) * sp * (Math.random() < 0.5 ? -1 : 1),
+        vx: Math.cos(ang0) * spd, vy: Math.abs(Math.sin(ang0)) * spd * (Math.random() < 0.5 ? -1 : 1),
         life: 0, max: 0.8 + Math.random() * 0.6, len: 70 + Math.random() * 70
       });
     }
@@ -846,15 +1038,15 @@
       var mt = dust.meteors[m];
       mt.life += dt;
       if (mt.life > mt.max) { dust.meteors.splice(m, 1); continue; }
-      var k = mt.life / mt.max;
+      var kf = mt.life / mt.max;
       var hx = mt.x + mt.vx * mt.life, hy = mt.y + mt.vy * mt.life;
       var sp2 = Math.hypot(mt.vx, mt.vy) || 1;
-      var tail = Math.min(1, k * 4) * (1 - k);
+      var tail = Math.min(1, kf * 4) * (1 - kf);
       var gx = hx - mt.vx / sp2 * mt.len, gy = hy - mt.vy / sp2 * mt.len;
       var grd = ctx.createLinearGradient(hx, hy, gx, gy);
-      grd.addColorStop(0, 'rgba(210,225,255,' + (0.75 * tail).toFixed(3) + ')');
-      grd.addColorStop(1, 'rgba(210,225,255,0)');
-      ctx.strokeStyle = grd; ctx.lineWidth = 1.4; ctx.lineCap = 'round';
+      grd.addColorStop(0, 'rgba(214,228,255,' + (0.80 * tail).toFixed(3) + ')');
+      grd.addColorStop(1, 'rgba(214,228,255,0)');
+      ctx.strokeStyle = grd; ctx.lineWidth = 1.3; ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(gx, gy); ctx.stroke();
     }
   }
@@ -877,13 +1069,14 @@
     var pos = {};
     orbit.items.forEach(function (n) {
       var a = n.a, k = n.k;
-      var pk = n.pull && n.pull.k > 0 ? n.pull.k : 0;
-      if (pk > 0 && n.pull.agent) {
-        var ag = orbit.byId['agent-' + n.pull.agent];
-        if (ag) {
-          a = a + (ag.a + n.pull.off - a) * pk;
-          k = k + (0.80 - k) * pk;
-          if (absorbed[n.pull.agent] !== undefined) absorbed[n.pull.agent] = Math.max(absorbed[n.pull.agent], pk);
+      var pk = n.migK || 0;
+      if (pk > 0) {
+        // 转交途中向接手行星靠近：半径收到 0.86，角度向接手行星偏一点，像被吸过去再落位
+        var own = orbit.byId['agent-' + (n.owner || n.agent)];
+        if (own) {
+          var da = normAng(own.a - a);
+          a += da * 0.34 * pk;
+          k = k + (0.86 - k) * pk;
         }
       }
       if (n.dieToCore) k *= (1 - 0.42 * n.die);   // 被裁决吸收进核心
@@ -916,8 +1109,9 @@
         }
       }
       if (isAgent && n.el) {
+        // 行星环只做极轻微的进动（±5°），保持自然，不疯狂旋转
         var rings = n.el.querySelectorAll('.pring');
-        var rAng = -22 + (orbitT * 7) % 360;
+        var rAng = -20 + Math.sin(orbitT * 0.5 + n.ph) * 5;
         for (var q = 0; q < rings.length; q++) rings[q].setAttribute('transform', 'rotate(' + rAng.toFixed(1) + ')');
       }
       if (n.haloEl) {
@@ -926,7 +1120,7 @@
         if (isAgent) n.haloEl.setAttribute('r', (n.r + 10 + 14 * absorbed[n.agent] + 4 * pk).toFixed(1));
       }
       if (n.tail) {
-        var sp = Math.hypot(n.vx, n.vy);
+        var sp = Math.hypot(n.vx, n.vy) + (pk > 0 ? pk * 2.2 : 0);
         if (sp > 0.2) {
           n.tail.setAttribute('x2', (-n.vx * 6).toFixed(1));
           n.tail.setAttribute('y2', (-n.vy * 6).toFixed(1));

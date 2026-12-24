@@ -37,7 +37,7 @@
     'uniform vec2  uMouse;',
     'uniform float uMouseK;',
     '',
-    '#define STEPS 96',
+    '#define STEPS 72',
     'const float DISK_IN  = 1.58;',
     'const float DISK_OUT = 5.80;',
     'const float CAM_H    = 1.42;',
@@ -54,7 +54,7 @@
     '}',
     'float fbm(vec2 p){',
     '  float v = 0.0, a = 0.5;',
-    '  for (int i = 0; i < 5; i++) { v += a * noise(p); p = p * 2.03 + vec2(13.7, 7.1); a *= 0.5; }',
+    '  for (int i = 0; i < 4; i++) { v += a * noise(p); p = p * 2.03 + vec2(13.7, 7.1); a *= 0.5; }',
     '  return v;',
     '}',
     'float ridged(vec2 p){',
@@ -278,9 +278,10 @@
     gl.vertexAttribPointer(loc.aPos, 2, gl.FLOAT, false, 0, 0);
 
     var cssW = 1, cssH = 1, dpr = 1;
-    var quality = 0.72;          // 渲染分辨率系数（自适应）
-    var maxWidth = 1400;
-    var frameAcc = 0, frameN = 0, lastT = 0;
+    var quality = 0.62;          // 渲染分辨率系数（自适应）
+    var maxWidth = 1280;
+    var frameAcc = 0, frameN = 0, lastT = 0, lastDraw = 0, draws = 0;
+    var GL_FPS = 30;             // 黑洞着色器限 30fps（缓慢运动肉眼无差，GPU 负载减半）
     var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     var motion = !reduced;
     var mood = { conflict: 0, tConflict: 0, flash: 0, tint: [1, 1, 1], tTint: [1, 1, 1] };
@@ -341,11 +342,11 @@
 
     function draw() {
       var t = targetCenter();
-      cx += (t.x - cx) * 0.10;
-      cy += (t.y - cy) * 0.10;
+      cx += (t.x - cx) * 0.12;
+      cy += (t.y - cy) * 0.12;
       // 视差减弱：鼠标移动只让黑洞极轻微漂移
-      pointer.x += (pointer.tx - pointer.x) * 0.025;
-      pointer.y += (pointer.ty - pointer.y) * 0.025;
+      pointer.x += (pointer.tx - pointer.x) * 0.03;
+      pointer.y += (pointer.ty - pointer.y) * 0.03;
       tShiftX = (cx - cssW / 2) - pointer.x * 3;
       tShiftY = (cssH / 2 - cy) + pointer.y * 2;
       shiftX += (tShiftX - shiftX) * 0.05;
@@ -381,21 +382,27 @@
     function tick(now) {
       raf = requestAnimationFrame(tick);
       if (!lastT) lastT = now;
-      var dt = Math.min(0.05, (now - lastT) / 1000);
+      var rawDt = (now - lastT) / 1000;
+      var dt = Math.min(0.08, rawDt);
       lastT = now;
       if (motion) time += dt;
       mood.flash *= Math.exp(-dt * 2.4);
       if (mood.flash < 0.002) mood.flash = 0;
 
-      draw();
+      // GL 限 30fps；静止/动效关时只在需要时画一帧
+      if (document.hidden) return;
+      var due = !lastDraw || (now - lastDraw) >= (1000 / GL_FPS - 1.5);
+      if (due || (!motion && draws < 4)) {
+        draw(); lastDraw = now; draws++;
+      }
 
-      // 自适应画质：掉帧就降分辨率，流畅就慢慢升回去
-      frameAcc += dt; frameN++;
-      if (frameN >= 24) {
+      // 自适应画质：按真实 rAF 间隔调整（含 GL/粒子/SVG 总开销）
+      frameAcc += rawDt; frameN++;
+      if (frameN >= 30) {
         var avg = frameAcc / frameN * 1000;
         frameAcc = 0; frameN = 0;
-        if (avg > 30 && quality > 0.40) { quality = Math.max(0.40, quality - 0.10); resize(); }
-        else if (avg < 15 && quality < 1.0) { quality = Math.min(1.0, quality + 0.04); resize(); }
+        if (avg > 22 && quality > 0.34) { quality = Math.max(0.34, quality - 0.08); resize(); }
+        else if (avg < 13 && quality < 0.9) { quality = Math.min(0.9, quality + 0.03); resize(); }
       }
     }
 
@@ -424,7 +431,7 @@
         mouse.tk = on === false ? 0 : 1;
       },
       layout: layoutNow,
-      _debug: function () { return { quality: quality, w: canvas.width, h: canvas.height, time: time, zoom: zoom, sx: shiftX, sy: shiftY, cx: cx, cy: cy, tint: mood.tint, conflict: mood.conflict, flash: mood.flash, motion: motion, lost: gl.isContextLost() }; }
+      _debug: function () { return { quality: quality, w: canvas.width, h: canvas.height, time: time, zoom: zoom, draws: draws, sx: shiftX, sy: shiftY, cx: cx, cy: cy, tint: mood.tint, conflict: mood.conflict, flash: mood.flash, motion: motion, lost: gl.isContextLost() }; }
     };
   }
 

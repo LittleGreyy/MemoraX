@@ -106,13 +106,16 @@ def written_at_for(timestamp_ms):
 
     timestamp_ms 只接受 13 位毫秒整数或 -1（文档规定），其它值直接 ValueError。
     """
-    if timestamp_ms is None or timestamp_ms == -1:
+    if timestamp_ms is None:
         return abs_time()
     try:
         ts = int(timestamp_ms)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"timestamp_ms 必须是 13 位毫秒时间戳或 -1，收到 {timestamp_ms!r}") from exc
-    if ts != -1 and not 10**12 <= ts < 10**13:
+    if ts == -1:
+        # 先转 int 再判断 -1：字符串 "-1" 也是「当前时间」，不能落到 1970
+        return abs_time()
+    if not 10**12 <= ts < 10**13:
         raise ValueError(f"timestamp_ms 必须是 13 位毫秒时间戳或 -1，收到 {timestamp_ms!r}")
     return iso_from_ms(ts)
 
@@ -155,6 +158,7 @@ class MemoryStore:
         已裁决、又写了不同 claim → 重开一轮冲突（上一轮整轮进 history，旧说法不再出现）。
         """
         claim_text = claim if claim is not None else content
+        fact_key = self._norm_key(fact_key) or None
         written_at = written_at_for(timestamp_ms)
         self.last_conflict = None
         # 写 MemoraX 之前会先改内存账本（归档上一轮、重开冲突等）；万一网络写入失败，
@@ -180,14 +184,22 @@ class MemoryStore:
                     "resolved": copy.deepcopy(entry.get("resolved")),
                     "reason": "forgotten_then_rewritten",
                 })
-                entry["claims"] = []
+                # 新一轮以这次重建的说法开头：不写进去的话，_retired_norms 会把 history 里的
+                # 旧说法全当「已淘汰」，重建说法万一和历史里的某条同文，之后再出现新说法
+                # 会被 detect_conflict 当旧说法过滤掉 → 漏报冲突
+                entry["claims"] = [{
+                    "claim": claim_text, "source": source or "未注明",
+                    "agent_id": agent_id, "at": written_at,
+                }]
                 entry["resolved"] = None
         elif entry and entry.get("resolved"):
             if new_norm == self._norm(entry["resolved"].get("winner")):
                 # 裁决之后又有人说了和胜者一致的话：不算冲突，照常可见
                 follows_resolution = True
-            elif check_conflict:
-                # 已裁决的事实又冒出不同说法：上一轮整轮归档到 history，重新开一轮冲突
+            else:
+                # 已裁决的事实又冒出不同说法：上一轮整轮归档到 history，重新开一轮冲突。
+                # 即使 check_conflict=False 也要重开：账本里已经记着这条事实的裁决，不能因为
+                # 省一次检索就让新说法绕过账本（否则检索过滤和 list_facts 都会和账本对不上）
                 self._reopen_locked(entry)
                 reopened = entry
         elif fact_key and check_conflict:
@@ -199,9 +211,15 @@ class MemoryStore:
                 cutoff = self._time_or_min(rebuilt_at)
                 others = [h for h in others if self._time_or_min(self._sort_time(h)) >= cutoff]
             if not others and entry and entry.get("claims"):
-                # 没搜到旧说法，但账本里已有另一条说法（检索没召回）→ 潜在冲突，先登记
+                # 没搜到旧说法，但账本里已有别的说法（检索没召回）→ 潜在冲突，先登记
                 if any(self._norm(c.get("claim")) != new_norm for c in entry["claims"]):
                     potential = True
+        elif fact_key and entry and entry.get("claims"):
+            # check_conflict=False 只是不做语义检索；账本里已经挂着这条事实的冲突记录时，
+            # 不同说法仍要登记（否则 facts 索引 / list_facts / 检索结果三方对不上）
+            known = {self._norm(c.get("claim")) for c in entry["claims"]}
+            if new_norm not in known:
+                potential = True
 
         metadata = {"domain": "core", "written_at": written_at}
         if fact_key:
@@ -302,8 +320,16 @@ class MemoryStore:
         }
 
     # ---------- 私有专项记忆 ----------
+    @staticmethod
+    def _require_agent(agent_id):
+        """私有域按 agent_id 隔离，空值会拼出 t7-private-None 这种脏命名空间，必须挡住。"""
+        if not str(agent_id or "").strip():
+            raise ValueError("agent_id 不能为空")
+        return str(agent_id).strip()
+
     def write_private(self, agent_id, content, *, session_id, timestamp_ms=None, origin=None):
         """写自己的私有域。私有草稿不能直接进共享核心记忆。"""
+        agent_id = self._require_agent(agent_id)
         written_at = written_at_for(timestamp_ms)
         metadata = {"domain": "private", "written_at": written_at}
         if origin:
@@ -312,6 +338,7 @@ class MemoryStore:
                          session_id=session_id, metadata=metadata, timestamp_ms=timestamp_ms)
 
     def search_private(self, agent_id, query, *, top_k=5):
+        agent_id = self._require_agent(agent_id)
         top_k = self._norm_top_k(top_k)
         if top_k == 0:
             return []
@@ -376,6 +403,8 @@ class MemoryStore:
 
     def can_read(self, agent_id, hit):
         """读权限校验：核心记忆所有 Agent 可读；私有记忆仅本人；交接包仅接手方。"""
+        if not isinstance(hit, dict):
+            return False
         domain = self._domain(hit)
         user_id = hit.get("user_id")
         if domain == "private" or (user_id and str(user_id).startswith("t7-private-")):
@@ -391,6 +420,7 @@ class MemoryStore:
         注意：只比对未裁决的 fact_key；已裁决的冲突以账本为准，不再重复报。
         已遗忘（archived）的 fact_key 视为不存在，重新写入就是重建事实，不算冲突。
         """
+        fact_key = self._norm_key(fact_key)
         if fact_key in self.ledger["archived"]:
             return []
         top_k = self._norm_top_k(top_k, default=10)
@@ -410,7 +440,7 @@ class MemoryStore:
         new_claim = self._norm(claim)
         for hit in hits:
             meta = self._metadata(hit)
-            if meta.get("fact_key") != fact_key:
+            if self._norm_key(meta.get("fact_key")) != fact_key:
                 continue
             if rebuilt_at:
                 # 重建前的旧记录已作废，不能当冲突旧说法（和 write_core / _apply_ledger 口径一致）
@@ -434,13 +464,29 @@ class MemoryStore:
 
         同一说法（忽略空白）只记一次，重复登记不会产生第三条。
         已裁决的冲突又登记了不同说法 → 和 write_core 一样重开一轮（上一轮归档到 history）。
+        登记时如果这条事实在本地索引里已有「当前说法」（write_core 写的、还没进过冲突账本），
+        会先把它记成冲突的第一方，免得账本里只剩手动登记的两条、漏掉库里原本那条。
         """
+        fact_key = self._norm_key(fact_key)
+        if not fact_key:
+            raise ValueError("fact_key 不能为空")
+        if claim is None or not str(claim).strip():
+            raise ValueError("claim 不能为空（冲突比对的就是说法本身）")
+        claim = str(claim)
         ledger_before = copy.deepcopy(self.ledger)
         entry = self.ledger["conflicts"].get(fact_key)
         if entry and entry.get("resolved"):
             winner_norm = self._norm(entry["resolved"].get("winner"))
             if self._norm(claim) != winner_norm:
                 self._reopen_locked(entry)
+        elif not (entry or {}).get("claims"):
+            # 账本里还没有这条事实的任何说法（或只有空条目）：把本地索引里这条事实的
+            # 当前说法先记进来当第一方，免得冲突账本漏掉库里原本那条
+            info = self.ledger["facts"].get(fact_key)
+            if info and info.get("claim") is not None:
+                self._record_conflict_locked(
+                    fact_key, info["claim"], info.get("source") or "未注明",
+                    info.get("agent_id") or "unknown")
         entry = self._record_conflict_locked(fact_key, claim, source, agent_id)
         self._save_or_rollback(ledger_before)
         return copy.deepcopy(entry)
@@ -455,6 +501,9 @@ class MemoryStore:
         不能直接覆盖上一轮裁决（否则新裁决记录和旧裁决记录会被当成两条并存的裁决）。
         timestamp_ms 可选：补记历史裁决时传当时的时间。
         """
+        fact_key = self._norm_key(fact_key)
+        if not str(resolver or "").strip() or not str(reason or "").strip():
+            raise ValueError("裁决必须给出 resolver（裁决人）和 reason（理由）")
         entry = self.ledger["conflicts"].get(fact_key)
         if not entry or len(entry["claims"]) < 2:
             raise ValueError(f"fact_key={fact_key} 还没有两条冲突说法")
@@ -507,9 +556,11 @@ class MemoryStore:
             "supersedes": fact_key, "resolution_task_id": task_id,
             "resolution_id": resolution_id,
         }
-        # 冲突是手动 record_conflict 登记的（没走过 write_core）时 facts 索引里没有这条；
-        # 补上索引，list_facts / 容量统计 / 3 号可视化才能看到这条已裁决事实
-        if fact_key not in self.ledger["facts"]:
+        # facts 索引要和裁决结果同步：冲突可能是手动 record_conflict 登记的（没走过 write_core），
+        # 索引里没这条要补上；已有索引也要把 claim/agent/source 换成胜者口径，否则之后重开一轮
+        # 冲突时 list_facts 显示的 claim 会不在本轮 claims 里（上一轮胜者口径对不上本轮条目）
+        info = self.ledger["facts"].get(fact_key)
+        if info is None:
             self.ledger["facts"][fact_key] = {
                 "written_at": resolved_at, "agent_id": winner.get("agent_id"),
                 "claim": winner["claim"], "source": winner.get("source"),
@@ -517,6 +568,15 @@ class MemoryStore:
                 "preset": bool(str(origin or "").startswith("preset:")
                                or self.is_seeded(fact_key)),
             }
+        else:
+            info.update({
+                "written_at": resolved_at, "agent_id": winner.get("agent_id"),
+                "claim": winner["claim"], "source": winner.get("source"),
+            })
+            if origin:
+                info["origin"] = origin
+                info["preset"] = bool(info.get("preset") or str(origin).startswith("preset:")
+                                      or self.is_seeded(fact_key))
         # 裁决记录已经写进 MemoraX 了；万一本地账本落盘失败，把内存回滚到裁决前，
         # 让内存和磁盘保持一致（重试裁决时，上一次多写的那条裁决记录会被检索过滤掉）
         self._save_or_rollback(ledger_before)
@@ -524,7 +584,7 @@ class MemoryStore:
 
     def get_conflict(self, fact_key):
         """单条冲突的只读副本（改它不会影响账本）。没有这条冲突返回 None。"""
-        entry = self.ledger["conflicts"].get(fact_key)
+        entry = self.ledger["conflicts"].get(self._norm_key(fact_key))
         return copy.deepcopy(entry) if entry is not None else None
 
     # ---------- 容量与淘汰（软删除）----------
@@ -533,6 +593,9 @@ class MemoryStore:
 
         已经遗忘过的再忘一次：只更新 reason，不改原来的 at（保留第一次遗忘的时间）。
         """
+        fact_key = self._norm_key(fact_key)
+        if not fact_key:
+            raise ValueError("fact_key 不能为空")
         old = self.ledger["archived"].get(fact_key)
         ledger_before = copy.deepcopy(self.ledger)
         self.ledger["archived"][fact_key] = {
@@ -541,7 +604,7 @@ class MemoryStore:
         self._save_or_rollback(ledger_before)
 
     def is_archived(self, fact_key):
-        return fact_key in self.ledger["archived"]
+        return self._norm_key(fact_key) in self.ledger["archived"]
 
     def enforce_capacity(self, *, max_facts=None,
                          query="项目事实 决策 约束 未决问题 预算 排期 MVP 范围 用户痛点"):
@@ -561,7 +624,7 @@ class MemoryStore:
             meta = self._metadata(hit)
             if self._domain(hit) == "handoff":
                 continue
-            fact_key = meta.get("fact_key")
+            fact_key = self._norm_key(meta.get("fact_key")) or None
             if fact_key and fact_key not in visible and not self.is_archived(fact_key):
                 visible[fact_key] = self._time_or_min(self._sort_time(hit))
         if len(visible) <= max_facts:
@@ -756,6 +819,35 @@ class MemoryStore:
         return self.client.search(user_id, query, top_k=top_k,
                                   filters={"and": conditions})
 
+    @staticmethod
+    def _normalize_conflict(entry):
+        """把一条冲突记录里被手改坏/旧版本留下的结构归一化，保证后续 .get() / 下标不炸。
+
+        - claims 里每项必须是 dict 且 claim 是非空字符串（不是就丢掉，claim 统一成 str）；
+        - resolved 不是 dict 就当没有裁决（置 None）；
+        - history 必须是 list，里面每项必须是 dict（不是就丢掉）。
+        """
+        claims = []
+        for c in entry.get("claims", []):
+            if not isinstance(c, dict) or c.get("claim") is None:
+                continue
+            claim = str(c["claim"]).strip()
+            if not claim:
+                continue
+            c["claim"] = claim
+            claims.append(c)
+        entry["claims"] = claims
+        resolved = entry.get("resolved")
+        if resolved is not None and not isinstance(resolved, dict):
+            entry["resolved"] = None
+        history = entry.get("history")
+        if history is not None:
+            if not isinstance(history, list):
+                entry["history"] = []
+            else:
+                entry["history"] = [h for h in history if isinstance(h, dict)]
+        return entry
+
     def _load_ledger(self):
         empty = {"conflicts": {}, "archived": {}, "facts": {}, "seeded": {}}
         if not os.path.exists(self.ledger_path):
@@ -781,7 +873,7 @@ class MemoryStore:
                 if not isinstance(data.get(key), dict):
                     data[key] = {}
             data["conflicts"] = {
-                k: v for k, v in data["conflicts"].items()
+                k: self._normalize_conflict(v) for k, v in data["conflicts"].items()
                 if isinstance(v, dict) and isinstance(v.get("claims", []), list)
             }
             # facts / archived 里每条都应该是 dict；seeded 里每个桶都应该是 list
@@ -796,12 +888,21 @@ class MemoryStore:
             }
             return data
         # 兼容旧格式：顶层就是 fact_key -> {claims, resolved}，可选 archived
-        conflicts = {k: v for k, v in data.items()
-                     if not k.startswith("_") and isinstance(v, dict) and "claims" in v}
+        conflicts = {k: self._normalize_conflict(v) for k, v in data.items()
+                     if not k.startswith("_") and isinstance(v, dict) and "claims" in v
+                     and isinstance(v.get("claims"), list)}
         archived = data.get("archived") or data.get("_archived") or {}
         if not isinstance(archived, dict):
             archived = {}
+        # 旧格式里 archived 的值可能是个字符串（比如手写的备注）：统一成 dict，
+        # 否则 forget() 读旧条目 .get("at") 会 AttributeError
+        archived = {
+            k: (v if isinstance(v, dict) else {"reason": str(v), "at": ""})
+            for k, v in archived.items()
+        }
         seeded = data.get("seeded") if isinstance(data.get("seeded"), dict) else {}
+        seeded = {k: ([x for x in v] if isinstance(v, list) else [])
+                  for k, v in seeded.items()}
         return {"conflicts": conflicts, "archived": archived, "facts": {},
                 "seeded": seeded}
 
@@ -847,7 +948,7 @@ class MemoryStore:
         archived = self.ledger["archived"]
         for hit in hits:
             meta = self._metadata(hit)
-            fact_key = meta.get("fact_key")
+            fact_key = self._norm_key(meta.get("fact_key")) or None
             if fact_key and fact_key in archived:
                 continue
             info = self.ledger["facts"].get(fact_key) if fact_key else None
@@ -1000,6 +1101,14 @@ class MemoryStore:
         if first.startswith("【交接】") and "→" in first:
             return first.split("→")[-1].strip()
         return None
+
+    @staticmethod
+    def _norm_key(fact_key):
+        """fact_key 一律当字符串用：JSON 落盘再读回来会把数字键变成字符串，不统一就会
+        出现「内存账本键 123、磁盘账本键 '123'」的错位（重启后 archived / conflicts 都查不到）。"""
+        if fact_key is None:
+            return ""
+        return str(fact_key).strip()
 
     @staticmethod
     def _norm(text):

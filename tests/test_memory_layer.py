@@ -834,6 +834,176 @@ class MemoryLayerTest(unittest.TestCase):
         self.assertLess(self.store._sort_time(hit_event), self.store._sort_time(hit_plain))
         self.assertEqual(self.store._sort_time(hit_event), self.store._ts("2026-12-01T08:00:00Z"))
 
+    # ---- 第五轮自查：随机状态机 fuzz 抓到的账本一致性 bug ----
+    def test_check_conflict_false_still_records_into_known_conflict(self):
+        """已有冲突记录时，write_core(check_conflict=False) 的新说法也要登记进 claims。
+
+        不登记的话 facts 索引写着新说法、claims 里却没有它，list_facts 和检索结果都跟账本对不上。
+        """
+        self.store.write_core("预算 8000 元", agent_id="pm", session_id="s2",
+                              fact_key="budget", source="评审会", claim="8000")
+        self.store.write_core("财务口径预算只有 5000 元", agent_id="writer", session_id="s4",
+                              fact_key="budget", source="财务访谈", claim="5000",
+                              check_conflict=False)
+        entry = self.store.get_conflict("budget")
+        self.assertEqual({c["claim"] for c in entry["claims"]}, {"3000", "8000", "5000"})
+        facts = {f["fact_key"]: f for f in self.store.list_facts()}
+        self.assertEqual(facts["budget"]["status"], "conflict")
+        self.assertEqual(self.store._norm(facts["budget"]["claim"]),
+                         self.store._norm(self.store.ledger["facts"]["budget"]["claim"]))
+        self.assertIn(self.store._norm(facts["budget"]["claim"]),
+                      {self.store._norm(c["claim"]) for c in entry["claims"]})
+
+    def test_check_conflict_false_after_resolution_reopens_round(self):
+        """已裁决后又用 check_conflict=False 写不同说法：同样要重开一轮，不能绕过账本。"""
+        self.store.write_core("预算 8000 元", agent_id="pm", session_id="s2",
+                              fact_key="budget", source="评审会", claim="8000")
+        self.store.resolve_conflict(fact_key="budget", winner_index=1, resolver="pm",
+                                    reason="评审会拍板", session_id="s2")
+        self.store.write_core("档案里写预算 5000 元", agent_id="writer", session_id="s4",
+                              fact_key="budget", source="档案", claim="5000",
+                              check_conflict=False)
+        entry = self.store.get_conflict("budget")
+        self.assertIsNone(entry["resolved"])
+        self.assertEqual({c["claim"] for c in entry["claims"]}, {"8000", "5000"})
+        claims = [self.store._metadata(h).get("claim")
+                  for h in self.store.search_core("预算", top_k=10)
+                  if self.store._metadata(h).get("fact_key") == "budget"]
+        self.assertEqual({self.store._norm(c) for c in claims}, {"8000", "5000"})
+
+    def test_resolve_syncs_facts_index_claim_to_winner(self):
+        """resolve 要同步 facts 索引的 claim/agent/source：赢了旧说法后重开一轮，list_facts 才对得上。"""
+        self.store.write_core("预算 8000 元", agent_id="pm", session_id="s2",
+                              fact_key="budget", source="评审会", claim="8000")
+        # 第 0 条是 3000（早期写入），让旧说法 3000 赢
+        self.store.resolve_conflict(fact_key="budget", winner_index=0, resolver="pm",
+                                    reason="以访谈为准", session_id="s2")
+        info = self.store.ledger["facts"]["budget"]
+        self.assertEqual(info["claim"], "3000")
+        self.assertEqual(info["agent_id"], "researcher")
+        # 之后又有人登记新说法 5000 → 重开一轮
+        self.store.record_conflict(fact_key="budget", claim="5000", source="财务", agent_id="writer")
+        facts = {f["fact_key"]: f for f in self.store.list_facts()}
+        self.assertEqual(facts["budget"]["status"], "conflict")
+        claims = {self.store._norm(c["claim"]) for c in self.store.get_conflict("budget")["claims"]}
+        self.assertIn(self.store._norm(facts["budget"]["claim"]), claims)
+
+    def test_record_conflict_includes_existing_fact_claim(self):
+        """write_core 先写了一条、没走过冲突检测；之后手动 record_conflict 要把库里那条也记成第一方。"""
+        self.store.write_core("定价 9.9 元", agent_id="pm", session_id="s3",
+                              fact_key="price", source="定价会", claim="9.9")
+        self.store.record_conflict(fact_key="price", claim="19.9", source="复议会", agent_id="writer")
+        entry = self.store.get_conflict("price")
+        self.assertEqual([c["claim"] for c in entry["claims"]], ["9.9", "19.9"])
+        self.assertEqual(len(entry["claims"]), 2)
+
+    def test_rebuild_then_new_claim_detects_conflict(self):
+        """遗忘→重建（沿用了历史里的旧口径）→ 又来新说法：必须报冲突，不能漏。"""
+        self.store.write_core("预算 8000 元", agent_id="pm", session_id="s2",
+                              fact_key="budget", source="评审会", claim="8000")
+        self.store.forget("budget", reason="作废")
+        self.store.write_core("按新口径重建：预算 8000 元", agent_id="pm", session_id="s3",
+                              fact_key="budget", source="复盘会", claim="8000")
+        self.store.write_core("财务说预算只有 4000 元", agent_id="writer", session_id="s4",
+                              fact_key="budget", source="财务", claim="4000")
+        entry = self.store.get_conflict("budget")
+        self.assertIsNotNone(self.store.last_conflict, "重建后出现新说法必须报冲突")
+        self.assertEqual({c["claim"] for c in entry["claims"]}, {"8000", "4000"})
+        self.assertEqual(len(entry["claims"]), 2, "被作废的 3000 不能借尸还魂")
+        facts = {f["fact_key"]: f for f in self.store.list_facts()}
+        self.assertEqual(facts["budget"]["status"], "conflict")
+
+    def test_string_minus_one_timestamp_means_now(self):
+        """字符串形式的 "-1" 也是「当前时间」（文档里 -1 表示不提供事件时间），不能变成 1970。"""
+        self.store.write_core("字符串 -1 的事实", agent_id="pm", session_id="s1",
+                              fact_key="ts_str_minus_one", claim="now", check_conflict=False,
+                              timestamp_ms="-1")
+        written_at = self.store.ledger["facts"]["ts_str_minus_one"]["written_at"]
+        self.assertGreater(self.store._ts(written_at).year, 2020)
+
+    def test_non_string_fact_key_is_normalized_before_ledger(self):
+        """fact_key 传数字：JSON 落盘重载会变字符串，不先统一会导致重启后账本对不上。"""
+        self.store.write_core("数字 key 的事实", agent_id="pm", session_id="s1",
+                              fact_key=123, claim="x")
+        self.assertIn("123", self.store.ledger["facts"])
+        self.assertNotIn(123, self.store.ledger["facts"])
+        reloaded = MemoryStore(client=self.fake, ledger_path=self.ledger)
+        self.assertEqual(set(reloaded.ledger["facts"]), set(self.store.ledger["facts"]))
+        self.assertTrue(reloaded.is_archived("123") == self.store.is_archived(123))
+        self.store.forget(123, reason="测试")
+        self.assertTrue(self.store.is_archived("123"))
+        self.assertTrue(self.store.is_archived(123))
+        # 冲突路径也统一：数字 key 写出的冲突记录，get_conflict 用数字/字符串都查得到
+        self.store.write_core("预算 3000", agent_id="pm", session_id="s1",
+                              fact_key=456, claim="3000")
+        self.store.record_conflict(fact_key=456, claim="8000", source="会", agent_id="pm")
+        self.assertIsNotNone(self.store.get_conflict("456"))
+        self.assertIsNotNone(self.store.get_conflict(456))
+
+    def test_record_conflict_and_resolve_reject_blank_fields(self):
+        """空 claim / 空 fact_key / 空 resolver / 空 reason 都要在写账本前拒绝。"""
+        with self.assertRaises(ValueError):
+            self.store.record_conflict(fact_key="x", claim=None, source="s", agent_id="a")
+        with self.assertRaises(ValueError):
+            self.store.record_conflict(fact_key="x", claim="  ", source="s", agent_id="a")
+        with self.assertRaises(ValueError):
+            self.store.record_conflict(fact_key="", claim="A", source="s", agent_id="a")
+        self.assertIsNone(self.store.get_conflict("x"))
+        self.store.record_conflict(fact_key="x", claim="A", source="s", agent_id="a")
+        self.store.record_conflict(fact_key="x", claim="B", source="s", agent_id="a")
+        with self.assertRaises(ValueError):
+            self.store.resolve_conflict(fact_key="x", winner_index=0, resolver="", reason="r")
+        with self.assertRaises(ValueError):
+            self.store.resolve_conflict(fact_key="x", winner_index=0, resolver="p", reason="   ")
+        self.assertIsNone(self.store.get_conflict("x")["resolved"])
+
+    def test_legacy_ledger_with_string_archived_does_not_crash_forget(self):
+        """旧格式账本里 archived 的值是字符串（手写备注）时，forget 不能 AttributeError。"""
+        path = os.path.join(self.tmp, "legacy_archived.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"budget": {"claims": [{"claim": "a"}, {"claim": "b"}], "resolved": None},
+                       "archived": {"users": "旧格式字符串原因"}}, f)
+        store = MemoryStore(client=self.fake, ledger_path=path)
+        self.assertEqual(store.ledger["archived"]["users"],
+                         {"reason": "旧格式字符串原因", "at": ""})
+        store.forget("users", reason="再忘一次")   # 不能炸
+        self.assertTrue(store.is_archived("users"))
+
+    def test_corrupt_conflict_nested_types_are_normalized(self):
+        """账本里 resolved 被写成字符串、claims 混进非 dict、history 不是 list：加载后不崩。"""
+        path = os.path.join(self.tmp, "bad_conflict.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({
+                "conflicts": {"budget": {
+                    "claims": [{"claim": "a"}, "坏条目", {"claim": "b"}],
+                    "resolved": "坏数据", "history": "坏"}},
+                "archived": {}, "facts": {"budget": {"claim": "a", "written_at": ""}},
+                "seeded": {},
+            }, f)
+        store = MemoryStore(client=FakeMemorax(), ledger_path=path)
+        entry = store.ledger["conflicts"]["budget"]
+        self.assertEqual([c["claim"] for c in entry["claims"]], ["a", "b"])
+        self.assertIsNone(entry["resolved"])
+        self.assertEqual(entry["history"], [])
+        # 这些操作之前都会 TypeError / AttributeError
+        self.assertEqual([(f["fact_key"], f["status"]) for f in store.list_facts()],
+                         [("budget", "conflict")])
+        store.write_core("新说法 c", agent_id="pm", session_id="s1",
+                         fact_key="budget", claim="c")
+        self.assertEqual({c["claim"] for c in store.get_conflict("budget")["claims"]},
+                         {"a", "b", "c"})
+
+    def test_private_domain_rejects_blank_agent_and_can_read_handles_non_dict(self):
+        """私有域 agent_id 为空会拼出 t7-private-None 脏命名空间；can_read 传非 dict 不能崩。"""
+        with self.assertRaises(ValueError):
+            self.store.write_private("", "草稿", session_id="s1")
+        with self.assertRaises(ValueError):
+            self.store.write_private(None, "草稿", session_id="s1")
+        with self.assertRaises(ValueError):
+            self.store.search_private("  ", "草稿")
+        for bad in (None, "字符串", 123, []):
+            self.assertFalse(self.store.can_read("pm", bad))
+
 
 class MemoraxClientTest(unittest.TestCase):
     """MemoraxClient 的请求体/响应校验/重试策略（不连网，mock urlopen）。"""

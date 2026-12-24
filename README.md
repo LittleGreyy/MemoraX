@@ -95,7 +95,7 @@ scripts/
 常用命令（都不需要 Key）：
 
 ```bash
-python -m unittest tests.test_memory_layer -v   # 单元测试（59 个）
+python -m unittest tests.test_memory_layer -v   # 单元测试（70 个）
 python scripts/smoke_test.py --dry-run          # 全链路冒烟，假服务 + 临时账本
 python scripts/seed_history.py --list           # 看预置历史清单（不写）
 python scripts/seed_history.py --dry-run        # 假服务走一遍灌入，临时账本
@@ -128,16 +128,23 @@ memory = store.recall("pm", "预算")          # 一次拿回 core / handoff / p
 
 地基函数清单见 `src/memory_store.py` 顶部注释。补充几条 2 号、3 号会用到的：
 
-- `store.write_core(..., fact_key=, claim=)` — 带 `fact_key` 时**自动**查同 key 的不同说法并登记进账本；有冲突时 `store.last_conflict` 就是账本条目（`None` 表示没有）。灌数据不想多一次检索可传 `check_conflict=False`
+- `store.write_core(..., fact_key=, claim=)` — 带 `fact_key` 时**自动**查同 key 的不同说法并登记进账本；有冲突时 `store.last_conflict` 就是账本条目（`None` 表示没有）。灌数据不想多一次检索可传 `check_conflict=False`（只是跳过语义检索；账本里已挂着这条事实的冲突/裁决时，新说法仍会照常登记或重开冲突，不会绕过账本）
 - `store.detect_conflict(fact_key, claim)` — 只查不登记，返回旧说法列表
-- `store.record_conflict(fact_key=, claim=, source=, agent_id=)` — 手动登记一条说法（同一说法去重）
-- `store.resolve_conflict(fact_key=, winner_index=, resolver=, reason=, session_id=)` — 裁决定胜负，把结果写成一条带 `supersedes` 的新记忆；裁决后如果又出现**不同**说法会重开一轮冲突（上一轮归档到 `history`），如果又出现**相同**说法不算冲突、照常可见。**重复裁决同一胜者按幂等返回（不会多写记录）；想改判必须先写入或登记不同说法重开冲突**，不能直接覆盖上一轮裁决
+- `store.record_conflict(fact_key=, claim=, source=, agent_id=)` — 手动登记一条说法（同一说法去重；`fact_key` / `claim` 为空会 `ValueError`；若这条事实已在本地索引里，会把库里那条当前说法一并记成第一方）
+- `store.resolve_conflict(fact_key=, winner_index=, resolver=, reason=, session_id=)` — 裁决定胜负，把结果写成一条带 `supersedes` 的新记忆；裁决后如果又出现**不同**说法会重开一轮冲突（上一轮归档到 `history`），如果又出现**相同**说法不算冲突、照常可见。**重复裁决同一胜者按幂等返回（不会多写记录）；想改判必须先写入或登记不同说法重开冲突**，不能直接覆盖上一轮裁决。`resolver` / `reason` 为空会 `ValueError`；裁决后 `facts` 索引里的 claim/agent/source 会同步成胜者口径
 - `store.forget(fact_key)` / `store.enforce_capacity(max_facts=)` — 软删除 / 超容量淘汰最旧（按 fact_key 计，上限 30）；`enforce_capacity` 批量淘汰只落盘一次
 - `store.list_facts()` — 可见事实列表（每条带 `status`: active / conflict / resolved，`preset` 标记预置，`claims` 冲突两边说法）
 - `store.ledger_snapshot()` — 账本只读快照 + `summary`（事实数、未决/已裁决冲突数、已遗忘数、容量、预置条数）；已遗忘的事实不计入冲突统计，和 `list_facts` 口径一致
-- `store.can_read(agent_id, hit)` — 读权限校验（核心所有人可读，私有仅本人，交接包仅接手方）
+- `store.can_read(agent_id, hit)` — 读权限校验（核心所有人可读，私有仅本人，交接包仅接手方）；传非 dict 返回 `False`
 - `store.mark_seeded(seed_name, item)` / `store.is_seeded(item)` — 预置历史声明，答辩对账用
 - `store.recall(agent_id, query)` — 2 号首选：一次返回 `{"core": [...], "handoff": [...], "private": [...]}`
+
+几条输入约定（写错会直接 `ValueError`，不会悄悄写入脏数据）：
+
+- `fact_key` 统一按字符串存（传数字也会转成 `"123"`，否则 JSON 落盘重载后键会变字符串、账本对不上）；`fact_key` 为空串或纯空白等于没传。
+- 私有域（`write_private` / `search_private`）的 `agent_id` 不能为空（否则会拼出 `t7-private-None` 这种脏命名空间）。
+- `timestamp_ms` 只接受 13 位毫秒整数或 `-1`（`-1` 表示当前时间，字符串 `"-1"` 也认）；`content` 不能是空白。
+- 账本里被手改坏的结构（字段类型错、`resolved` 不是 dict、`claims` 混进非 dict、旧格式 `archived` 是字符串）加载时统一归一化，不会让演示中途崩。
 
 ### 预置历史数据（答辩必须声明）
 

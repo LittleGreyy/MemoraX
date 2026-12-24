@@ -40,11 +40,13 @@ a { color: inherit; text-decoration: none; }
 
 .stage { position: fixed; inset: 0; overflow: hidden; }
 .bh-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.dust-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
 .bh-vignette {
   position: absolute; inset: 0; pointer-events: none;
   background:
-    radial-gradient(120% 90% at 64% 47%, transparent 30%, rgba(3, 5, 11, .45) 72%, rgba(3, 5, 11, .86) 100%),
-    linear-gradient(90deg, rgba(3, 5, 11, .82) 0%, rgba(3, 5, 11, .30) 34%, transparent 52%);
+    radial-gradient(118% 92% at 52% 50%, transparent 34%, rgba(3, 5, 11, .42) 74%, rgba(3, 5, 11, .88) 100%),
+    linear-gradient(90deg, rgba(3, 5, 11, .86) 0%, rgba(3, 5, 11, .46) 20%, rgba(3, 5, 11, .12) 34%, transparent 44%),
+    linear-gradient(270deg, rgba(3, 5, 11, .70) 0%, rgba(3, 5, 11, .28) 16%, transparent 28%);
 }
 .orbits { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 

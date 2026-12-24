@@ -95,6 +95,7 @@
     if (bh) { bh.setMotion(motion); bh.start(); }
     $('#motion-label').textContent = motion ? '动效 开' : '动效 关';
 
+    initDust();
     bindUI();
     raf = requestAnimationFrame(frame);
     refresh();
@@ -149,6 +150,7 @@
     geo.cx = L.cx; geo.cy = L.cy; geo.shadowR = L.shadowR; geo.orbitRx = L.orbitRx;
     placeOrbit();
     tickFlow(dt);
+    tickDust(dt);
   }
 
   function fallbackGeo() {
@@ -496,38 +498,35 @@
     var col = n.color;
     var r = n.r;
     if (n.type === 'agent') {
-      // 行星：受光球体（径向渐变高光） + 边缘暗角 + 晨昏线阴影 + 大气辉光 + 倾斜行星环
-      var pr = r;
+      // 行星：贴图球体（程序化地貌 + 球面光照）+ 大气辉光 + 双层行星环 + 中文 glyph
+      var pr = r, tex = window.PlanetTex ? window.PlanetTex.planet(n.agent, pr) : '';
       shapes =
-        '<circle class="halo" cx="0" cy="0" r="' + (pr + 20) + '" fill="' + col + '" opacity=".13"></circle>' +
-        '<ellipse class="pring" cx="0" cy="0" rx="' + (pr * 1.92) + '" ry="' + (pr * 0.58) + '" fill="none" stroke="' + col + '" stroke-width="2" opacity=".62" transform="rotate(-24)"></ellipse>' +
-        '<ellipse class="pring pring-thin" cx="0" cy="0" rx="' + (pr * 2.22) + '" ry="' + (pr * 0.68) + '" fill="none" stroke="' + col + '" stroke-width=".9" opacity=".30" transform="rotate(-24)"></ellipse>' +
-        '<circle class="core" cx="0" cy="0" r="' + pr + '" fill="url(#pg-' + n.agent + ')" stroke="' + col + '" stroke-width="1.1"></circle>' +
-        // 表面经纬淡纹（裁剪进球体，极淡，只给球面一点质感）
-        '<g clip-path="url(#pc-' + n.agent + ')">' +
-          '<ellipse class="pmerid" cx="0" cy="0" rx="' + (pr * 0.42) + '" ry="' + (pr * 1.02) + '" fill="none" stroke="#fff" stroke-width=".7" opacity=".16"></ellipse>' +
-          '<ellipse class="pmerid" cx="0" cy="0" rx="' + (pr * 0.78) + '" ry="' + (pr * 1.02) + '" fill="none" stroke="#fff" stroke-width=".6" opacity=".10"></ellipse>' +
-        '</g>' +
-        '<circle class="pspec" cx="' + (-pr * 0.33) + '" cy="' + (-pr * 0.36) + '" r="' + (pr * 0.26) + '" fill="#fff" opacity=".62"></circle>';
+        '<circle class="halo" cx="0" cy="0" r="' + (pr + 24) + '" fill="url(#hg-' + n.agent + ')" opacity=".9"></circle>' +
+        '<ellipse class="pring" cx="0" cy="0" rx="' + (pr * 1.98) + '" ry="' + (pr * 0.56) + '" fill="none" stroke="' + col + '" stroke-width="2.4" opacity=".55" transform="rotate(-22)"></ellipse>' +
+        '<ellipse class="pring pring-thin" cx="0" cy="0" rx="' + (pr * 2.32) + '" ry="' + (pr * 0.68) + '" fill="none" stroke="' + col + '" stroke-width=".9" opacity=".32" transform="rotate(-22)"></ellipse>' +
+        (tex ? '<image href="' + tex + '" x="' + (-pr) + '" y="' + (-pr) + '" width="' + (pr * 2) + '" height="' + (pr * 2) + '" preserveAspectRatio="xMidYMid meet"></image>'
+             : '<circle class="core" cx="0" cy="0" r="' + pr + '" fill="url(#pg-' + n.agent + ')"></circle>') +
+        '<circle cx="0" cy="0" r="' + pr + '" fill="none" stroke="' + col + '" stroke-width="1.1" opacity=".65"></circle>' +
+        '<circle cx="' + (-pr * 0.30) + '" cy="' + (-pr * 0.34) + '" r="' + (pr * 0.20) + '" fill="#fff" opacity=".30"></circle>';
       texts = '<text class="glyph" text-anchor="middle" dy="7.5" font-size="20">' + esc(n.glyph) + '</text>' +
-        '<text class="lbl" text-anchor="middle" y="' + (r + 24) + '">' + esc(AGENT_SHORT[n.agent]) + '</text>';
+        '<text class="lbl" text-anchor="middle" y="' + (r + 25) + '">' + esc(AGENT_SHORT[n.agent]) + '</text>';
     } else if (n.type === 'private') {
-      // 私有草稿：暗色小卫星（虚线环 + 暗芯）
+      // 私有草稿：暗色岩石卫星（贴图）+ 虚线环
+      var rtex = window.PlanetTex ? window.PlanetTex.rock(col, r, true) : '';
       shapes =
-        '<circle class="halo" cx="0" cy="0" r="' + (r + 7) + '" fill="' + col + '" opacity=".10"></circle>' +
-        '<ellipse cx="0" cy="0" rx="' + (r * 1.8) + '" ry="' + (r * 0.55) + '" fill="none" stroke="' + col + '" stroke-width="1" stroke-dasharray="3 3" opacity=".55" transform="rotate(-24)"></ellipse>' +
-        '<circle class="core" cx="0" cy="0" r="' + r + '" fill="#0b1020" stroke="' + col + '" stroke-width="1.2" stroke-dasharray="2 2.5" opacity=".9"></circle>' +
-        '<circle cx="' + (-r * 0.28) + '" cy="' + (-r * 0.28) + '" r="' + (r * 0.38) + '" fill="' + col + '" opacity=".5"></circle>';
+        '<circle class="halo" cx="0" cy="0" r="' + (r + 8) + '" fill="' + col + '" opacity=".12"></circle>' +
+        '<ellipse cx="0" cy="0" rx="' + (r * 1.9) + '" ry="' + (r * 0.56) + '" fill="none" stroke="' + col + '" stroke-width="1" stroke-dasharray="3 3" opacity=".55" transform="rotate(-24)"></ellipse>' +
+        (rtex ? '<image href="' + rtex + '" x="' + (-r) + '" y="' + (-r) + '" width="' + (r * 2) + '" height="' + (r * 2) + '"></image>'
+              : '<circle class="core" cx="0" cy="0" r="' + r + '" fill="#0b1020" stroke="' + col + '" stroke-width="1.2"></circle>');
     } else {
-      // 小行星：受光球体 —— 径向高光渐变 + 背光面暗弧 + 外光晕 + 赤道细环
-      var rr = r;
+      // 小行星：岩石贴图球体（陨石坑）+ 外光晕；冲突说法带外圈光环
+      var rr = r, ftex = window.PlanetTex ? window.PlanetTex.rock(col, rr, false) : '';
       shapes =
-        '<circle class="halo" cx="0" cy="0" r="' + (rr + 6) + '" fill="' + col + '" opacity=".20"></circle>' +
-        '<circle class="core" cx="0" cy="0" r="' + rr + '" fill="url(#ag-' + n.agent + ')"></circle>' +
-        '<circle cx="' + (-rr * 0.30) + '" cy="' + (-rr * 0.32) + '" r="' + (rr * 0.34) + '" fill="#fff" opacity=".70"></circle>' +
-        (n.type === 'claim' ? '<circle cx="0" cy="0" r="' + (rr + 3) + '" fill="none" stroke="' + col + '" stroke-width="1.2" opacity=".7"></circle>' : '') +
-        '<circle cx="0" cy="0" r="' + rr + '" fill="none" stroke="rgba(5,7,15,.55)" stroke-width="1"></circle>';
-      if (n.label) texts = '<text class="lbl' + (n.type === 'claim' ? ' big' : '') + '" text-anchor="middle" y="' + (rr + 15) + '">' + esc(n.label) + '</text>';
+        '<circle class="halo" cx="0" cy="0" r="' + (rr + 7) + '" fill="' + col + '" opacity=".20"></circle>' +
+        (ftex ? '<image href="' + ftex + '" x="' + (-rr) + '" y="' + (-rr) + '" width="' + (rr * 2) + '" height="' + (rr * 2) + '"></image>'
+              : '<circle class="core" cx="0" cy="0" r="' + rr + '" fill="url(#ag-' + n.agent + ')"></circle>') +
+        (n.type === 'claim' ? '<circle cx="0" cy="0" r="' + (rr + 4) + '" fill="none" stroke="' + col + '" stroke-width="1.4" opacity=".75"></circle>' : '');
+      if (n.label) texts = '<text class="lbl' + (n.type === 'claim' ? ' big' : '') + '" text-anchor="middle" y="' + (rr + 16) + '">' + esc(n.label) + '</text>';
     }
     g.innerHTML = '<line class="tail" x1="0" y1="0" x2="0" y2="0"></line><g class="dfm">' + shapes + '</g>' + texts;
     n.dfm = g.querySelector('.dfm');
@@ -564,6 +563,11 @@
         '<stop offset="22%" stop-color="' + c + '" stop-opacity="1"/>' +
         '<stop offset="70%" stop-color="' + c + '" stop-opacity=".85"/>' +
         '<stop offset="100%" stop-color="#04060e" stop-opacity=".82"/>' +
+        '</radialGradient>';
+      html += '<radialGradient id="hg-' + id + '" cx="50%" cy="50%" r="50%">' +
+        '<stop offset="0%" stop-color="' + c + '" stop-opacity=".34"/>' +
+        '<stop offset="55%" stop-color="' + c + '" stop-opacity=".16"/>' +
+        '<stop offset="100%" stop-color="' + c + '" stop-opacity="0"/>' +
         '</radialGradient>';
       html += '<clipPath id="pc-' + id + '"><circle cx="0" cy="0" r="32"/></clipPath>';
     });
@@ -763,6 +767,95 @@
       if (od > 42) { n.ox = n.ox / od * 42; n.oy = n.oy / od * 42; n.vx *= 0.5; n.vy *= 0.5; }
       if (Math.abs(n.ox) < 0.02 && Math.abs(n.vx) < 0.02) { n.ox = 0; n.vx = 0; }
       if (Math.abs(n.oy) < 0.02 && Math.abs(n.vy) < 0.02) { n.oy = 0; n.vy = 0; }
+    }
+  }
+
+  /* ---------------- 粒子层：绕黑洞缓慢旋转的星尘 + 偶尔划过的小流星 ---------------- */
+  var dust = { cv: null, ctx: null, w: 0, h: 0, dpr: 1, parts: [], meteors: [], t: 0 };
+  function initDust() {
+    var cv = $('#dust-canvas');
+    if (!cv) return;
+    dust.cv = cv; dust.ctx = cv.getContext('2d');
+    resizeDust();
+    window.addEventListener('resize', resizeDust);
+    // 把粒子画布放进离屏缓冲，按设备像素比渲染一次，之后只做坐标变换
+    dust.parts = [];
+    for (var i = 0; i < 170; i++) {
+      var ring = Math.random();
+      dust.parts.push({
+        a: Math.random() * Math.PI * 2,
+        r: 1.25 + Math.pow(Math.random(), 0.7) * 2.4,        // 相对阴影半径的轨道半径
+        w: (0.035 + Math.random() * 0.05) / (0.9 + ring), // 内圈快、外圈慢
+        sz: 0.5 + Math.random() * 1.5,
+        op: 0.12 + Math.random() * 0.4,
+        ph: Math.random() * Math.PI * 2,
+        kind: Math.random() < 0.72 ? 0 : (Math.random() < 0.5 ? 1 : 2),  // 0 微尘 / 1 蓝光 / 2 金星
+        tw: 0.6 + Math.random() * 2.0
+      });
+    }
+    dust.meteors = [];
+  }
+  function resizeDust() {
+    if (!dust.cv) return;
+    dust.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    dust.w = window.innerWidth; dust.h = window.innerHeight;
+    dust.cv.width = Math.round(dust.w * dust.dpr);
+    dust.cv.height = Math.round(dust.h * dust.dpr);
+    dust.ctx.setTransform(dust.dpr, 0, 0, dust.dpr, 0, 0);
+  }
+  function tickDust(dt) {
+    if (!dust.ctx || !geo.orbitRx) return;
+    var ctx = dust.ctx, w = dust.w, h = dust.h;
+    ctx.clearRect(0, 0, w, h);
+    if (!motion) return;
+    dust.t += dt;
+    var cx = geo.cx, cy = geo.cy, R = geo.shadowR;
+    // 微尘：绕黑洞缓慢公转（内快外慢），随呼吸微闪
+    for (var i = 0; i < dust.parts.length; i++) {
+      var p = dust.parts[i];
+      var ang = p.a + dust.t * p.w;
+      var rad = p.r * R;
+      var x = cx + Math.cos(ang) * rad;
+      var y = cy + Math.sin(ang) * rad * 0.66;
+      var tw = 0.55 + 0.45 * Math.sin(dust.t * p.tw + p.ph);
+      var a = p.op * tw * Math.min(1, p.sz / 1.1);
+      if (x < -20 || x > w + 20 || y < -20 || y > h + 20) continue;
+      var c = p.kind === 1 ? '150,185,255' : p.kind === 2 ? '255,205,140' : '205,215,240';
+      ctx.fillStyle = 'rgba(' + c + ',' + a.toFixed(3) + ')';
+      ctx.beginPath();
+      ctx.arc(x, y, p.sz, 0, 6.2832);
+      ctx.fill();
+      if (p.sz > 1.4) {
+        ctx.fillStyle = 'rgba(' + c + ',' + (a * 0.25).toFixed(3) + ')';
+        ctx.beginPath();
+        ctx.arc(x, y, p.sz * 2.8, 0, 6.2832);
+        ctx.fill();
+      }
+    }
+    // 流星：每隔 2.4~5s 从随机方向划过一条短亮线
+    if (Math.random() < dt * 0.42 && dust.meteors.length < 3) {
+      var ang0 = -0.35 - Math.random() * 0.5 + (Math.random() < 0.5 ? 0 : Math.PI);
+      var sp = 420 + Math.random() * 380;
+      dust.meteors.push({
+        x: Math.random() * w, y: Math.random() * h * 0.5,
+        vx: Math.cos(ang0) * sp, vy: Math.abs(Math.sin(ang0)) * sp * (Math.random() < 0.5 ? -1 : 1),
+        life: 0, max: 0.8 + Math.random() * 0.6, len: 70 + Math.random() * 70
+      });
+    }
+    for (var m = dust.meteors.length - 1; m >= 0; m--) {
+      var mt = dust.meteors[m];
+      mt.life += dt;
+      if (mt.life > mt.max) { dust.meteors.splice(m, 1); continue; }
+      var k = mt.life / mt.max;
+      var hx = mt.x + mt.vx * mt.life, hy = mt.y + mt.vy * mt.life;
+      var sp2 = Math.hypot(mt.vx, mt.vy) || 1;
+      var tail = Math.min(1, k * 4) * (1 - k);
+      var gx = hx - mt.vx / sp2 * mt.len, gy = hy - mt.vy / sp2 * mt.len;
+      var grd = ctx.createLinearGradient(hx, hy, gx, gy);
+      grd.addColorStop(0, 'rgba(210,225,255,' + (0.75 * tail).toFixed(3) + ')');
+      grd.addColorStop(1, 'rgba(210,225,255,0)');
+      ctx.strokeStyle = grd; ctx.lineWidth = 1.4; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(gx, gy); ctx.stroke();
     }
   }
 

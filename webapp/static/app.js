@@ -510,7 +510,7 @@
   var FLAT_RING = [0.90, 0.94, 1.0];
   var AGENT_TILT = { researcher: -0.16, pm: 0.10, writer: 0.22 };  // 三颗行星各自的小倾角（-0.3..0.3）
   var CLAIM_BASE = [238, 302];         // 冲突说法钉扎角（黑洞正上方两侧，避开阴影与顶栏）
-  var CLAIM_K = 0.545;                 // 说法节点在事实环内侧（1.38*0.545*1.52≈1.14x 阴影半径，钉扎在黑洞正上方）
+  var CLAIM_K = 0.72;                  // 说法节点在事实环内侧、光子环外（1.38*0.72*1.52≈1.51x 阴影半径，钉在吸积盘亮带之上）
 
   function normAng(x) {
     while (x > Math.PI) x -= Math.PI * 2;
@@ -560,17 +560,24 @@
       var owner = (orbit.assigned && orbit.assigned[f.fact_key]) || f.agent_id;
       (byAgent[owner] = byAgent[owner] || []).push(f);
     });
+    var liveIdx = {};
     ['researcher', 'pm', 'writer'].forEach(function (aid) {
       var list = byAgent[aid] || [];
       list.forEach(function (f, i) {
         var live = !!f.live;
         var owner = (orbit.assigned && orbit.assigned[f.fact_key]) || f.agent_id;
-        specs.push({
+        var sp = {
           type: 'fact', id: 'fact-' + f.fact_key, agent: f.agent_id, owner: owner, ring: 1, w: W_ORBIT,
           r: live ? 8.4 : 5.6, color: agColor(f.agent_id), label: live ? claimText(f) : '',
           live: live, fact: f, status: f.status || 'active',
           base: sectorAngle(aid, i, list.length, 1.02)
-        });
+        };
+        if (live) {
+          // 现场节点带文字标签：同扇区里都放节点下方、一近一远错开，避免两条新事实的标签叠在一起
+          var li = liveIdx[owner] = (liveIdx[owner] || 0) + 1;
+          sp.labelDy = (li % 2 === 1) ? (sp.r + 16) : (sp.r + 29);
+        }
+        specs.push(sp);
       });
     });
 
@@ -578,7 +585,7 @@
       conflictFact.claims.forEach(function (c, i) {
         specs.push({
           type: 'claim', id: 'claim-' + i, agent: c.agent_id, ring: 1, w: 0, conflict: true,
-          kBase: CLAIM_K, r: 13, color: agColor(c.agent_id), label: c.claim, claim: c,
+          kBase: CLAIM_K, r: 14, color: agColor(c.agent_id), label: c.claim, claim: c,
           fact_key: conflictFact.fact_key, base: CLAIM_BASE[i] * D2R
         });
       });
@@ -597,7 +604,8 @@
   }
 
   function nodeSig(n) {
-    return [n.type, n.agent, n.label || '', n.live ? 1 : 0, n.status || '', n.glyph || '', n.conflict ? 1 : 0].join('|');
+    return [n.type, n.agent, n.label || '', n.live ? 1 : 0, n.status || '', n.glyph || '', n.conflict ? 1 : 0,
+      (n.labelDy === undefined ? '' : n.labelDy)].join('|');
   }
 
   function makeNodeEl(n) {
@@ -651,9 +659,10 @@
         (rtex ? '<image href="' + rtex + '" x="' + (-r) + '" y="' + (-r) + '" width="' + (r * 2) + '" height="' + (r * 2) + '"></image>'
               : '<circle class="core" cx="0" cy="0" r="' + r + '" fill="#0b1020" stroke="' + col + '" stroke-width="1.2"></circle>');
     } else {
-      // 小行星：岩石贴图球体（陨石坑）+ 外光晕；冲突说法带外圈光环
+      // 小行星：岩石贴图球体（陨石坑）+ 外光晕；冲突说法带外圈光环 + 深色底盘（在吸积盘亮带上也看得清）
       var rr = r, ftex = window.PlanetTex ? window.PlanetTex.rock(col, rr, false) : '';
       shapes =
+        (n.type === 'claim' ? '<circle cx="0" cy="0" r="' + (rr + 11) + '" fill="rgba(4,6,14,.78)"></circle>' : '') +
         '<circle class="halo" cx="0" cy="0" r="' + (rr + 9) + '" fill="url(#ha-' + n.agent + ')" opacity=".85"></circle>' +
         (ftex ? '<image href="' + ftex + '" x="' + (-rr) + '" y="' + (-rr) + '" width="' + (rr * 2) + '" height="' + (rr * 2) + '"></image>'
               : '<circle class="core" cx="0" cy="0" r="' + rr + '" fill="url(#ag-' + n.agent + ')"></circle>') +
@@ -661,9 +670,11 @@
         '<path d="M' + (rr * 0.72) + ',' + (rr * 0.2) + ' A' + rr + ',' + rr + ' 0 0 0 ' + (rr * 0.2) + ',' + (rr * 0.72) + '" fill="none" stroke="rgba(0,0,0,.55)" stroke-width="1.6" stroke-linecap="round"></path>' +
         (n.type === 'claim' ? '<circle cx="0" cy="0" r="' + (rr + 4) + '" fill="none" stroke="' + col + '" stroke-width="1.4" opacity=".75"></circle>' : '');
       if (n.label) {
-        // 现场节点标签错开：按 id 哈希给 0~3 档垂直偏移，避免聚在一起互相压住
-        var lv = n.type === 'claim' ? 0 : Math.round(hash(n.id + 'ly') * 3);
-        texts = '<text class="lbl' + (n.type === 'claim' ? ' big' : '') + '" text-anchor="middle" y="' + (rr + 16 + lv * 11) + '">' + esc(n.label) + '</text>';
+        // 冲突说法：标签放到节点正上方（远离吸积盘光晕），字号加大、底色更深
+        // 现场节点：同扇区一上一下错开（labelDy 由 nodeSpecs 给出），不再按哈希乱飘
+        var isClaim = n.type === 'claim';
+        var ly = isClaim ? -(rr + 15) : (n.labelDy || (rr + 16));
+        texts = '<text class="lbl' + (isClaim ? ' big' : '') + '" text-anchor="middle" y="' + ly + '">' + esc(n.label) + '</text>';
       }
     }
     g.innerHTML = '<line class="tail" x1="0" y1="0" x2="0" y2="0"></line><g class="dfm">' + shapes + '</g>' + texts;
@@ -758,7 +769,7 @@
         for (k in n) merged[k] = n[k];
         for (k in sp) merged[k] = sp[k];
         var changed = nodeSig(n) !== nodeSig(merged);
-        ['label', 'live', 'fact', 'claim', 'status', 'r', 'kBase', 'conflict', 'glyph', 'color'].forEach(function (key) {
+        ['label', 'live', 'fact', 'claim', 'status', 'r', 'kBase', 'conflict', 'glyph', 'color', 'labelDy'].forEach(function (key) {
           if (sp[key] !== undefined) n[key] = sp[key];
         });
         if (changed) {
@@ -1273,7 +1284,7 @@
           orbit._cSig = sig;
           orbit.conflictLine.setAttribute('x1', c0.x); orbit.conflictLine.setAttribute('y1', c0.y);
           orbit.conflictLine.setAttribute('x2', c1.x); orbit.conflictLine.setAttribute('y2', c1.y);
-          orbit.conflictTag.setAttribute('transform', 'translate(' + ((c0.x + c1.x) / 2 - 21).toFixed(1) + ',' + ((c0.y + c1.y) / 2 - 8).toFixed(1) + ')');
+          orbit.conflictTag.setAttribute('transform', 'translate(' + ((c0.x + c1.x) / 2 - 21).toFixed(1) + ',' + ((c0.y + c1.y) / 2 - 24).toFixed(1) + ')');
         }
       }
     }

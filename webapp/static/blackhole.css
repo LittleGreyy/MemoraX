@@ -253,7 +253,11 @@ a { color: inherit; text-decoration: none; }
   paint-order: stroke; stroke: rgba(3, 5, 11, .96); stroke-width: 3.4px; stroke-linejoin: round;
   pointer-events: none; user-select: none;
 }
-.orbits .node .lbl.big { font-family: var(--sans); font-size: 12px; font-weight: 700; fill: var(--ink); letter-spacing: .03em; }
+.orbits .node .lbl.big {
+  font-family: var(--num); font-size: 15px; font-weight: 700; fill: #fff4dd; letter-spacing: .04em;
+  paint-order: stroke; stroke: rgba(6, 8, 16, .98); stroke-width: 5px; stroke-linejoin: round;
+  filter: drop-shadow(0 0 6px rgba(255, 196, 110, .55));
+}
 .orbits .node.private .core { stroke-dasharray: 2 2; }
 .orbits .node.conflict .core { animation: blink 1.1s ease-in-out infinite; }
 .orbits .node.dim { opacity: .28; }

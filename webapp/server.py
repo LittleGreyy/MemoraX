@@ -216,6 +216,19 @@ def main(argv=None):
     print(f"  地址: http://{args.host}:{args.port}/")
     print(f"  账本: {service.store.ledger_path}")
     print("=" * 64)
+    # 真实模式首次 /api/state 要 3–4 秒（3 次私有检索 + 2 次交接包检索 + 1 次核心检索都是远端请求，
+    # 之后全部命中缓存，毫秒级）。这里在后台线程里先热一次：静态页面（HTML/CSS/JS）照常秒开，
+    # /api/state 第一次请求会等热缓存线程把锁放掉再命中，用户不用盯着空白页等 4 秒。
+    def _warm():
+        t0 = time.time()
+        try:
+            service.state()
+            print(f"  预热: /api/state 缓存已就绪（首次构建 {time.time() - t0:.2f}s，之后毫秒级）",
+                  flush=True)
+        except Exception as exc:  # noqa: BLE001  预热失败不影响服务，请求时再建
+            print(f"  预热失败（不影响使用）: {exc}", flush=True)
+
+    threading.Thread(target=_warm, name="state-warm", daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

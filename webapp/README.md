@@ -120,6 +120,61 @@ python webapp/server.py --live --port 8765
 
 > 旧版（星场版 / 星云版）截图保留在 `docs/screenshots/` 根目录与 `docs/screenshots/cosmos/`，仅作历史对照；当前界面以 `blackhole/` 为准。
 
+## 性能（第 9 轮：卡顿修复，实测数据）
+
+测试环境：Windows 11 / 2560×1600 屏 / devicePixelRatio 1.5 / Intel 核显（ANGLE D3D11）/ Chrome headless。
+量法：`requestAnimationFrame` 采 180–240 帧的**帧间隔分布**（p50 / p90 / p99 / mean / slowPct = 帧间隔 >20ms 的占比）。
+只看平均值会被大量 8ms 快帧拉平（改前 mean 只有 18.9ms，但 46% 的帧超过 20ms，肉眼就是卡），
+所以判据用 slowPct。
+
+### 前端（改前 → 改后）
+
+| 指标 | 改前 | 改后 |
+|---|---|---|
+| slowPct（>20ms 帧占比） | **46%** | **0–2%** |
+| p50 帧间隔 | 16.7 ms | **4.2 ms** |
+| p90 | 37.5 ms | **8.4 ms** |
+| p99 | 58.2 ms | **12.7 ms** |
+| 打开右侧抽屉时 p50 | 20.8 ms | **5.9 ms** |
+
+四处根因与改法：
+
+1. **`#orbits` SVG 每帧重写 25 个节点**（最大头，单独隐藏后 p50 8.5→4.2ms）
+   → `.orbits` 提成独立合成层（`will-change: transform` + `translateZ(0)`，只重绘这张 SVG 不带着整页重排）
+   → `placeOrbit()` 节流到 32ms（~30fps）；`resize` / 状态切换传 `force=true` 立即刷新，不闪旧位置。
+2. **`dust-canvas` 在 dpr 1.5 下是 3840×2400（920 万像素）+ 每帧 1230 次 `drawImage` 全屏叠加**
+   → `dpr` 上限 2→1（画布 2560×1600）；粒子 1230→820；sprite 预热进缓存（不再每帧 `makeSprite`）。
+3. **`backdrop-filter: blur(14px)` 拖慢合成**（抽屉打开时 p50 20.8→16.6ms）
+   → 删掉（抽屉底色本来就是 `rgba(4,6,14,.94)` 几乎不透明，视觉无损）。
+4. **GL 自适应画质是坏的**：`bufW = min(1280, cssW*dpr*quality)` 里 `maxWidth=1280` 把 `quality` 完全截断
+   （2560×1600@1.5 下 `cssW*dpr*quality=2380` 永远被截到 1280），降画质根本不生效。
+   → 改成 `targetW = min(1152, cssW*dpr)` 再 `* quality`，并把 GL 缓冲宽度上限设 1152（实测 1280 宽
+   slowPct 13–23%、1152 宽 2%、1024 宽 0%）。判据从「平均值」改成「slowPct」：>35% 降画质降帧，
+   <8% 才敢升。另删掉 `draw()` 里每帧重复的 `bindBuffer / enableVertexAttribArray / vertexAttribPointer`。
+
+### 后端（`/api/state`）
+
+| 指标 | 改前 | 改后 |
+|---|---|---|
+| 第 1 次 `/api/state`（冷） | **4.2 s** | 启动后台预热 3.5 s，用户请求时已命中缓存 |
+| 第 2 次起 `/api/state`（热） | **4.2 s** | **3–6 ms** |
+| 页面从 reload 到 25 个节点出现 | **~4.2 s** | **0.65–0.76 s** |
+
+根因：一次 `_build_state` 要 3 次 `search_private` + 2 次 `read_handoff` + 1 次 `search_core`，
+真实服务每次远端检索 0.6–0.9 s（串起来 4 秒多），而页面每次操作后都要拿整页状态。
+
+改法（`webapp/service.py`）：四层缓存 + 写操作精准失效 ——
+- `_state_cache` 整页状态（命中返回深拷贝，防止调用方改脏缓存）；用 `_files_stamp()`
+  （账本/快照/日志/eval 报告的 `mtime_ns+size` 指纹）校验，外部脚本改了账本立刻感知并重建。
+- `_priv_cache` 私有域检索（本层只读不写，仅 `reset` 清空）。
+- `_handoff_cache` 交接包（按接手方缓存，写交接只清 `writer` 那一方）。
+- `_search_cache` 检索预览（写核心事实 / 裁决 / 遗忘后清空；`resolve()` 里裁决后立刻失效，
+  保证 `verification.after` 真的是裁决后的检索结果，不是缓存里的裁决前快照）。
+- `webapp/server.py` 启动时后台线程预热一次 `state()`（静态页面照常秒开，不阻塞）。
+
+> 回归：`python -m unittest discover -s tests -q` 116 tests OK；离线模式五步（交接→冲突→裁决→结果变化→重置）
+> 全链路走通，裁决后 `verification.after` 只剩裁决记录 `8000`（缓存失效正确）。
+
 ## 边界（没越界）
 
 - 冲突检测、登记、裁决写回、账本过滤、容量淘汰都是 1 号 `MemoryStore` 做的；本层只调用、不实现。

@@ -52,6 +52,14 @@ _DAY_ONE_AGENTS = ("researcher", "pm", "writer")
 # eval_report.json 的 mtime 缓存：只在文件变化时重新读，/api/state 每次调用不重复解析
 _EVAL_CACHE = {"mtime": None, "data": None}
 
+# 状态 / 检索结果缓存（真实模式下的卡顿修复，见 PresenterService.state 的说明）：
+# - 整页状态缓存：只有写操作会清掉它；读 /api/state 直接命中，毫秒级返回
+# - 私有域 / 交接包 / 检索预览的结果缓存：真实模式每次远端检索 ~0.6–0.9s，
+#   一次 state 要 6 次；缓存后只有「相关写入发生的那一次」才重新检索
+PRIVATE_CACHE_TTL = 300.0   # 私有域本服务只读不写，5 分钟内复用检索结果
+HANDOFF_CACHE_TTL = 300.0   # 交接包只在本服务写交接时失效
+SEARCH_CACHE_TTL = 300.0    # 检索预览（裁决前后对比）在写操作后失效
+
 
 def _eval_summary():
     """只读 web/eval_report.json 的 summary（15 题有/无记忆对比）。缺失或损坏返回 None，不抛错。"""
@@ -120,6 +128,77 @@ class PresenterService:
                 self.contract = json.load(f)
         self._lock = threading.RLock()
         self._live_state = self._load_state()
+        # ---- 读缓存（真实模式下 /api/state 每次 4.2s 的修复）----
+        # 一次 _build_state 要 3 次 search_private + 2 次 read_handoff + 1 次 search_core，
+        # 真实服务每次远端检索 0.6–0.9s，串起来 4 秒多；而页面每次操作后都要拿整页状态。
+        # 这里分四层缓存，写操作只清掉受影响的那几层：
+        #   _state_cache   整页状态（任何写操作 / reset 清空）
+        #   _priv_cache    私有域检索（本服务不写私有域，只在 reset 清空）
+        #   _handoff_cache 交接包读取（按接手方缓存，写交接时只清被写的那一方）
+        #   _search_cache  检索预览（写核心事实 / 裁决 / 遗忘后清空）
+        self._state_cache = None      # 整页状态 dict（命中时返回深拷贝）
+        self._state_stamp = None      # 构建缓存时的文件指纹（账本/快照/日志 mtime），变了就重建
+        self._priv_cache = {}         # agent_id -> (monotonic_ts, list)
+        self._handoff_cache = {}      # to_agent -> (monotonic_ts, list)
+        self._search_cache = {}       # (query, top_k) -> (monotonic_ts, dict)
+
+    def _invalidate(self, *, state=True, core=False, handoff_to=None, private=False):
+        """写操作后清缓存：只清受影响的层，没被写到的检索结果继续复用。"""
+        if state:
+            self._state_cache = None
+        if core:
+            self._search_cache.clear()
+        if handoff_to:
+            self._handoff_cache.pop(handoff_to, None)
+        if private:
+            self._priv_cache.clear()
+
+    # ---------- 检索结果缓存（真实模式每次远端检索 0.6–0.9s）----------
+    def _files_stamp(self):
+        """本地状态文件的指纹（mtime_ns + size）。外部脚本改了账本 / 快照 / 日志时，
+        缓存能立刻察觉并重建，不会一直给旧状态。三次 stat，开销 ~10µs。"""
+        out = []
+        paths = [getattr(self.store, "ledger_path", None), self.state_path, self.log_path,
+                 str(EVAL_REPORT)]
+        for p in paths:
+            try:
+                st = os.stat(p)
+                out.append((st.st_mtime_ns, st.st_size))
+            except OSError:
+                out.append(None)
+        return tuple(out)
+
+    def _private_hits(self, agent_id, top_k=10):
+        """search_private 的带缓存版本。私有域本服务只读不写，命中缓存直接用。"""
+        now = time.monotonic()
+        hit = self._priv_cache.get(agent_id)
+        if hit and now - hit[0] < PRIVATE_CACHE_TTL:
+            return hit[1]
+        hits = self.store.search_private(agent_id, "草稿 备忘 提纲 记录", top_k=top_k)
+        hits = list(hits)
+        self._priv_cache[agent_id] = (now, hits)
+        return hits
+
+    def _handoff_hits(self, to_agent, top_k=10):
+        """read_handoff 的带缓存版本（取该接手方全部版本，调用方再截断）。"""
+        now = time.monotonic()
+        hit = self._handoff_cache.get(to_agent)
+        if hit and now - hit[0] < HANDOFF_CACHE_TTL:
+            return hit[1]
+        hits = list(self.store.read_handoff(to_agent, top_k=top_k, latest_per_direction=False))
+        self._handoff_cache[to_agent] = (now, hits)
+        return hits
+
+    def _search_preview_cached(self, query, top_k):
+        """search_preview 的带缓存版本：同一 (query, top_k) 在写操作前只查一次远端。"""
+        key = (query, top_k)
+        now = time.monotonic()
+        hit = self._search_cache.get(key)
+        if hit and now - hit[0] < SEARCH_CACHE_TTL:
+            return copy.deepcopy(hit[1])
+        res = self._search_preview_uncached(query, top_k)
+        self._search_cache[key] = (now, copy.deepcopy(res))
+        return res
 
     # ---------- 状态存取 ----------
     def _load_state(self):
@@ -137,7 +216,10 @@ class PresenterService:
 
     def _save_state(self):
         if not self.state_path:
+            self._state_cache = None
             return
+        # 任何落盘都意味着现场状态变了：整页状态缓存先失效（调用方还会按需清检索缓存）
+        self._state_cache = None
         # 原子写：先写同目录临时文件再 os.replace，写到一半崩溃不会把现场快照截断
         tmp = f"{self.state_path}.{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
@@ -163,9 +245,19 @@ class PresenterService:
 
     # ---------- 对外：只读状态 ----------
     def state(self):
-        """整页状态。前端每次操作后拿它重画，避免前后端各算一套。"""
+        """整页状态。前端每次操作后拿它重画，避免前后端各算一套。
+
+        命中 _state_cache 时直接返回深拷贝（毫秒级）；只有写操作 / reset 才会清掉缓存。
+        返回深拷贝是必须的：HTTP 层会 json.dumps 它，调用方也可能改字段，不能把缓存对象
+        本身交出去（否则下一次命中拿到的是被改过的脏状态）。
+        """
         with self._lock:
-            return self._build_state()
+            if self._state_cache is not None and self._state_stamp == self._files_stamp():
+                return copy.deepcopy(self._state_cache)
+            built = self._build_state()
+            self._state_cache = copy.deepcopy(built)
+            self._state_stamp = self._files_stamp()
+            return built
 
     def _build_state(self):
         store = self.store
@@ -182,7 +274,7 @@ class PresenterService:
         # 私有计数：每个 Agent 只给自己看，这里只给数量不给内容
         private = {}
         for aid in agent_ids:
-            hits = store.search_private(aid, "草稿 备忘 提纲 记录", top_k=10)
+            hits = self._private_hits(aid)
             own = [h for h in hits if store.can_read(aid, h)]
             private[aid] = {
                 "count": len(own),
@@ -201,14 +293,14 @@ class PresenterService:
             }
 
         # 交接包：账本视图没有「列表」接口，按接手方逐一读（真实模式下每次读都是一次远端检索，
-        # 同一次 state 构建里同一 (接手方, top_k) 只读一次）
+        # 同一接手方在一次 state 构建里只读一次；跨请求再复用 _handoff_cache）
         handoff_cache = {}
 
         def read_handoff(to, top_k):
-            key = (to, top_k)
-            if key not in handoff_cache:
-                handoff_cache[key] = store.read_handoff(to, top_k=top_k, latest_per_direction=False)
-            return handoff_cache[key]
+            # 同一次构建里同一接手方只读一次（top_k 只在本地截断，远端查询统一取 10 条够用）
+            if to not in handoff_cache:
+                handoff_cache[to] = self._handoff_hits(to)
+            return handoff_cache[to][:top_k]
 
         handoffs = []
         live_handoffs = self._live_state.get("handoffs", [])
@@ -611,6 +703,8 @@ class PresenterService:
                 self._err("out_of_order", "演示路径要从第 0 步顺序推进", 409)
             cfg = self.contract["live"]["step1_handoff"]
             store = self.store
+            # 写之前先清缓存（写失败回滚时也保持「无缓存」，下一次 state 重建即可，不会读到旧值）
+            self._invalidate(state=True, core=True, handoff_to="writer")
             state_before = copy.deepcopy(self._live_state)
             try:
                 # 1 号协议层：交接包写入 + 等 MemoraX 写成功（写入类接口内部已轮询到 success）
@@ -659,6 +753,7 @@ class PresenterService:
             cfg = self.contract["live"]["step2_conflict"]
             f = cfg["fact"]
             store = self.store
+            self._invalidate(state=True, core=True)
             state_before = copy.deepcopy(self._live_state)
             try:
                 # 幂等：上次可能已把 8000 写进库、甚至已登记冲突，但现场快照没存下来。
@@ -739,6 +834,9 @@ class PresenterService:
                     fact_key=fact_key, winner_index=idx, resolver=resolver, reason=reason,
                     session_id="live-review",
                 )
+                # 裁决写完必须清检索缓存，否则下面的 after 会命中裁决前缓存的 before
+                # （「裁决后检索只剩裁决记录」的证据就变成假的了）
+                self._invalidate(state=True, core=True)
                 after = [h for h in self.search_preview(verify_query)["hits"]
                          if h.get("fact_key") == fact_key]
                 now = _now_iso()
@@ -776,6 +874,7 @@ class PresenterService:
             cfg = self.contract["live"]["step4_outcome"][key]
             store = self.store
             now = _now_iso()
+            self._invalidate(state=True, core=True)
             state_before = copy.deepcopy(self._live_state)
             try:
                 for f in cfg.get("forget", []):
@@ -834,24 +933,30 @@ class PresenterService:
                     raise ValueError
             except (TypeError, ValueError):
                 self._err("bad_top_k", f"top_k 必须是 1–20 的整数，收到 {top_k!r}", 400, "不传默认 8")
-            hits = self.store.search_core(q, top_k=max(1, min(int(top_k_num), 20)))
-            out = []
-            for h in hits:
-                meta = self.store._metadata(h)
-                out.append({
-                    "id": h.get("id"),
-                    "fact_key": meta.get("fact_key"),
-                    "claim": meta.get("claim"),
-                    "agent_id": h.get("agent_id"),
-                    "source": meta.get("source"),
-                    "written_at": meta.get("written_at") or h.get("created_at"),
-                    "origin": meta.get("origin"),
-                    "preset": bool(meta.get("origin")),
-                    "is_resolution": bool(meta.get("resolution")),
-                    "text": h.get("memory", ""),
-                    "score": h.get("score"),
-                })
-            return {"query": q, "hits": out, "count": len(out)}
+            k = max(1, min(int(top_k_num), 20))
+            # 缓存键用归一化后的 (q, k)：同一问题的重复查询（每次刷新页面、裁决前后对比）
+            # 只查一次远端；写操作会清空 _search_cache，不会读到旧结果
+            return self._search_preview_cached(q, k)
+
+    def _search_preview_uncached(self, q, k):
+        hits = self.store.search_core(q, top_k=k)
+        out = []
+        for h in hits:
+            meta = self.store._metadata(h)
+            out.append({
+                "id": h.get("id"),
+                "fact_key": meta.get("fact_key"),
+                "claim": meta.get("claim"),
+                "agent_id": h.get("agent_id"),
+                "source": meta.get("source"),
+                "written_at": meta.get("written_at") or h.get("created_at"),
+                "origin": meta.get("origin"),
+                "preset": bool(meta.get("origin")),
+                "is_resolution": bool(meta.get("resolution")),
+                "text": h.get("memory", ""),
+                "score": h.get("score"),
+            })
+        return {"query": q, "hits": out, "count": len(out)}
 
     # ---------- 第 1 天 / 空实现测试（只读：用临时空库问同一个问题，看「没有记忆」时产品还剩什么）----------
     def _sandbox_store(self, ledger_path):
@@ -967,6 +1072,9 @@ class PresenterService:
                           now=datetime.now(timezone.utc) - timedelta(days=1), log=lambda *_: None)
         self.store = fresh
         self._live_state = copy.deepcopy(_EMPTY_LIVE)
+        # 换了 store（新的假服务实例）→ 所有检索缓存和整页状态缓存都必须清空
+        self._invalidate(state=True, core=True, private=True)
+        self._handoff_cache.clear()
         self._save_state()
         self._log_event("reset")
         return {"ok": True, "step": 0}

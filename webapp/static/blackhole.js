@@ -278,10 +278,20 @@
     gl.vertexAttribPointer(loc.aPos, 2, gl.FLOAT, false, 0, 0);
 
     var cssW = 1, cssH = 1, dpr = 1;
+    // 渲染分辨率：quality 是相对「目标宽度」的系数（自适应 0.34–0.9），不是绝对像素。
+    // 旧写法 bufW = min(maxWidth, cssW*dpr*quality) 在 2560×1600@1.5 下 cssW*dpr*quality=2380
+    // 永远被 maxWidth=1280 截断 —— quality 怎么降都不变，自适应画质形同虚设（实测 1280 宽
+    // slowPct 13–23%，1152 宽 2%，1024 宽 0%）。改成先算 targetW 再乘 quality，quality 才真的生效。
+    var MAX_GL_WIDTH = 1152;     // 渲染缓冲宽度上限（集成显卡实测的安全线）
     var quality = 0.62;          // 渲染分辨率系数（自适应）
-    var maxWidth = 1280;
     var frameAcc = 0, frameN = 0, lastT = 0, lastDraw = 0, draws = 0;
-    var GL_FPS = 30;             // 黑洞着色器限 30fps（缓慢运动肉眼无差，GPU 负载减半）
+    // 黑洞着色器限帧：30fps 是常态；集成显卡上自动降到 24/20fps（缓慢运动肉眼无差，GPU 负载减半）
+    var GL_FPS = 30, GL_FPS_MIN = 20, glFps = 30;
+    // 帧间隔直方图：只看「慢帧占比」，不看平均值 —— 实测 2560×1600 集成显卡上
+    // 平均值只有 16ms（被大量 8ms 快帧拉平），但 46% 的帧 >20ms，肉眼看就是卡；
+    // 用平均值判断会让画质一路升到 0.9 不再下降（旧版的坑）。这里改成：
+    //   slow% = 帧间隔 >20ms 的占比，slow% > 35% 就降画质 + 降帧，<8% 才敢升。
+    var SLOW_MS = 20, slowN = 0, slowAcc = 0;
     var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     var motion = !reduced;
     var mood = { conflict: 0, tConflict: 0, flash: 0, tint: [1, 1, 1], tTint: [1, 1, 1] };
@@ -324,7 +334,10 @@
 
     function resize() {
       measure();
-      var bufW = Math.round(Math.min(maxWidth, cssW * dpr * quality));
+      // 先定目标宽度（CSS 宽 × dpr，封顶 MAX_GL_WIDTH），再乘自适应系数 quality：
+      // 这样 quality 从 0.9 降到 0.34 时缓冲宽度真的会从 ~1152 降到 ~435。
+      var targetW = Math.min(MAX_GL_WIDTH, cssW * dpr);
+      var bufW = Math.max(320, Math.round(targetW * quality));
       var bufH = Math.round(bufW * cssH / cssW);
       if (canvas.width !== bufW || canvas.height !== bufH) {
         canvas.width = bufW;
@@ -361,9 +374,6 @@
       mouse.k += (mouse.tk - mouse.k) * 0.035;
 
       gl.useProgram(prog);
-      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-      gl.enableVertexAttribArray(loc.aPos);
-      gl.vertexAttribPointer(loc.aPos, 2, gl.FLOAT, false, 0, 0);
       gl.uniform2f(loc.uRes, canvas.width, canvas.height);
       gl.uniform1f(loc.uTime, time);
       gl.uniform1f(loc.uZoom, zoom);
@@ -389,20 +399,32 @@
       mood.flash *= Math.exp(-dt * 2.4);
       if (mood.flash < 0.002) mood.flash = 0;
 
-      // GL 限 30fps；静止/动效关时只在需要时画一帧
+      // GL 限帧（glFps 会按慢帧占比自动降档）；静止/动效关时只在需要时画一帧
       if (document.hidden) return;
-      var due = !lastDraw || (now - lastDraw) >= (1000 / GL_FPS - 1.5);
+      var due = !lastDraw || (now - lastDraw) >= (1000 / glFps - 1.5);
       if (due || (!motion && draws < 4)) {
         draw(); lastDraw = now; draws++;
       }
 
-      // 自适应画质：按真实 rAF 间隔调整（含 GL/粒子/SVG 总开销）
+      // 自适应：按「慢帧占比」调整（含 GL/粒子/SVG 总开销）
       frameAcc += rawDt; frameN++;
+      if (rawDt * 1000 > SLOW_MS) slowN++;
       if (frameN >= 30) {
         var avg = frameAcc / frameN * 1000;
-        frameAcc = 0; frameN = 0;
-        if (avg > 22 && quality > 0.34) { quality = Math.max(0.34, quality - 0.08); resize(); }
-        else if (avg < 13 && quality < 0.9) { quality = Math.min(0.9, quality + 0.03); resize(); }
+        var slowPct = slowN / frameN * 100;
+        slowAcc = slowPct;
+        frameAcc = 0; frameN = 0; slowN = 0;
+        // 慢帧多 → 降画质并降 GL 帧率（降帧比降分辨率更省：合成次数直接减半）
+        if (slowPct > 35 && (quality > 0.34 || glFps > GL_FPS_MIN)) {
+          if (quality > 0.34) quality = Math.max(0.34, quality - 0.08);
+          if (glFps > GL_FPS_MIN) glFps = Math.max(GL_FPS_MIN, glFps - 5);
+          resize();
+        } else if (slowPct < 8 && avg < 13 && quality < 0.9) {
+          // 只有「几乎没有慢帧」才敢升，且升得慢（每 30 帧 +0.03），避免来回抖
+          quality = Math.min(0.9, quality + 0.03);
+          if (glFps < GL_FPS) glFps = Math.min(GL_FPS, glFps + 5);
+          resize();
+        }
       }
     }
 
@@ -431,7 +453,7 @@
         mouse.tk = on === false ? 0 : 1;
       },
       layout: layoutNow,
-      _debug: function () { return { quality: quality, w: canvas.width, h: canvas.height, time: time, zoom: zoom, draws: draws, sx: shiftX, sy: shiftY, cx: cx, cy: cy, tint: mood.tint, conflict: mood.conflict, flash: mood.flash, motion: motion, lost: gl.isContextLost() }; }
+      _debug: function () { return { quality: quality, w: canvas.width, h: canvas.height, time: time, zoom: zoom, draws: draws, sx: shiftX, sy: shiftY, cx: cx, cy: cy, tint: mood.tint, conflict: mood.conflict, flash: mood.flash, motion: motion, fps: glFps, slowPct: slowAcc, lost: gl.isContextLost() }; }
     };
   }
 

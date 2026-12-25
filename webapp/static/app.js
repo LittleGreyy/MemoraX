@@ -29,6 +29,8 @@
   var drawerView = 'network';
   var tlValue = 1e9;
   var tlPlaying = false;
+  var seenFresh = {};    // 换口径扫光只播一次（conclusion id → 1）
+  var sheetSig = '';     // 当前幕签名（换幕时给右下卡片做一次推入动效）
   var geo = { cx: 0, cy: 0, shadowR: 0, orbitRx: 0 };
   var orbit = { items: [], byId: {}, links: [], rings: [], prevStep: undefined, assigned: {} };
   var ASSIGN_KEY = 'memorax.orbit.assigned.v1';
@@ -105,8 +107,66 @@
     loadAssigned();
     initDust();
     bindUI();
+    initIntro();
     raf = requestAnimationFrame(frame);
     refresh();
+  }
+
+  /* ---------------- 入场仪式：首屏 1.4 秒，可点击跳过 ---------------- */
+  function initIntro() {
+    var el = $('#intro');
+    if (!el) return;
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      el.classList.add('done');
+      return;
+    }
+    var close = function () { el.classList.add('done'); };
+    el.addEventListener('click', close);
+    window.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') close(); });
+    setTimeout(close, 1400);
+  }
+
+  /* ---------------- 转场光效：冲击波 / 落槌印章 ---------------- */
+  function shock(kind) {
+    if (!motion) return;
+    var el = $('#shock');
+    if (!el) return;
+    var size = Math.max(window.innerWidth, window.innerHeight) * 2.2;
+    el.style.width = size + 'px'; el.style.height = size + 'px';
+    el.style.left = (geo.cx || window.innerWidth * 0.62) + 'px';
+    el.style.top = (geo.cy || window.innerHeight * 0.46) + 'px';
+    el.className = 'shock ' + (kind || '');
+    // 强制回流后再加 go，保证动画能重复触发
+    void el.offsetWidth;
+    el.classList.add('go');
+  }
+  function verdict(text) {
+    if (!motion) return;
+    var el = $('#verdict');
+    if (!el) return;
+    el.textContent = text || '裁 决';
+    el.className = 'verdict';
+    void el.offsetWidth;
+    el.classList.add('go');
+  }
+
+  /* ---------------- 数字滚动：只对小的整数做 0.5 秒缓动 ---------------- */
+  var roll = {};
+  function rollTo(key, target, node) {
+    if (!node) return;
+    var from = roll[key] == null ? target : roll[key];
+    if (from === target) { node.textContent = target; return; }
+    if (!motion) { roll[key] = target; node.textContent = target; return; }
+    var t0 = performance.now(), dur = 520;
+    if (roll[key + '_raf']) cancelAnimationFrame(roll[key + '_raf']);
+    var tick = function (now) {
+      var p = Math.min(1, (now - t0) / dur);
+      var e = 1 - Math.pow(1 - p, 3);
+      node.textContent = Math.round(from + (target - from) * e);
+      if (p < 1) roll[key + '_raf'] = requestAnimationFrame(tick);
+      else { roll[key] = target; roll[key + '_raf'] = 0; }
+    };
+    roll[key + '_raf'] = requestAnimationFrame(tick);
   }
 
   function refresh() {
@@ -137,6 +197,7 @@
       api('/api/demo/reset', {}).then(function (j) {
         S = j.state; picked = null; tlValue = 1e9; tlPlaying = false; closePanel();
         orbit.assigned = {}; saveAssigned();
+        seenFresh = {};
         applyState(); toast('已重置到预置历史');
       }).catch(function (e) { toast(e.message, true); }).then(function () { busy = false; });
     });
@@ -179,8 +240,10 @@
 
   /* ---------------- 状态 → 场景 ---------------- */
   function applyState() {
+    var conflict = S.summary && S.summary.open_conflicts > 0 ? 1 : 0;
+    var stage = $('#stage');
+    if (stage) stage.classList.toggle('conflict', !!conflict);
     if (bh) {
-      var conflict = S.summary && S.summary.open_conflicts > 0 ? 1 : 0;
       bh.setMood({
         conflict: conflict,
         tint: conflict ? [1.06, 0.94, 0.86] : [1, 1, 1]
@@ -196,11 +259,22 @@
   function renderBrand() {
     var sm = S.summary || {};
     var el = $('#brand-meta');
-    el.innerHTML =
-      '<span>模式 <b>' + (S.mode === 'live' ? '真实 MemoraxClient' : '离线演示') + '</b></span>' +
-      '<span>共享核心 <b>' + (sm.facts_count || 0) + ' / ' + (sm.capacity || 30) + '</b></span>' +
-      '<span>交接包 <b>' + ((sm.preset_handoffs || 0) + (sm.live_handoffs || 0)) + '</b></span>' +
-      '<span>私有草稿 <b>' + ((sm.preset_private || 0) + (sm.live_private || 0)) + '</b></span>';
+    var factsN = sm.facts_count || 0, capN = sm.capacity || 30;
+    var hN = (sm.preset_handoffs || 0) + (sm.live_handoffs || 0);
+    var pN = (sm.preset_private || 0) + (sm.live_private || 0);
+    // 数字滚动：只替换结构一次，之后按节点 id 更新文本（不重建 DOM，缓动才不会被掐断）
+    if (!el.querySelector('#bm-facts')) {
+      el.innerHTML =
+        '<span>模式 <b>' + (S.mode === 'live' ? '真实 MemoraxClient' : '离线演示') + '</b></span>' +
+        '<span>共享核心 <b id="bm-facts">' + factsN + '</b><i id="bm-cap"> / ' + capN + '</i></span>' +
+        '<span>交接包 <b id="bm-hand">' + hN + '</b></span>' +
+        '<span>私有草稿 <b id="bm-priv">' + pN + '</b></span>';
+    } else {
+      rollTo('facts', factsN, el.querySelector('#bm-facts'));
+      el.querySelector('#bm-cap').textContent = ' / ' + capN;
+      rollTo('hand', hN, el.querySelector('#bm-hand'));
+      rollTo('priv', pN, el.querySelector('#bm-priv'));
+    }
     var pills = $('#pills');
     var open = sm.open_conflicts || 0, res = sm.resolved_conflicts || 0;
     var html = '';
@@ -316,6 +390,14 @@
 
   function renderSheet() {
     var sc = scene();
+    var sh = $('#sheet');
+    // 换幕时整张卡轻轻「推上来」一下（只改 class，动画交给 CSS）
+    if (sh && sheetSig !== sc.step + '|' + S.step) {
+      sheetSig = sc.step + '|' + S.step;
+      sh.classList.remove('turn');
+      void sh.offsetWidth;
+      sh.classList.add('turn');
+    }
     $('#sheet-step').textContent = sc.step;
     $('#sheet-title').textContent = sc.title;
     $('#sheet-desc').textContent = sc.desc;
@@ -351,6 +433,9 @@
         S = j.state;
         applyState();
         if (bh) bh.setMood({ flash: act === 'outcome' ? 0.9 : 0.55 });
+        if (act === 'handoff') shock('cool');
+        else if (act === 'conflict') shock('warm');
+        else if (act === 'outcome') shock('');
         toast({ handoff: '交接包已写入核心', conflict: '检出冲突：预算 3000 / 8000', outcome: '结果已变化：结论与引用换口径' }[act]);
       }).catch(function (e) { toast(e.message, true); })
         .then(function () { busy = false; if (btn) delete btn.dataset.busy; });
@@ -372,6 +457,8 @@
       picked = null;
       applyState();
       if (bh) bh.setMood({ flash: 0.85 });
+      shock('warm');
+      verdict('采信 ' + claim);
       if (!$('#drawer').hidden) renderDrawer();
       toast('已裁决：采信 ' + claim + '，supersedes=budget 已写回');
     }).catch(function (e) { toast(e.message, true); }).then(function () { busy = false; });
@@ -389,8 +476,15 @@
     });
     if (S.step < 4) seq.push(function () { return api('/api/demo/step', { action: 'outcome' }).then(apply); });
     function apply(j) {
+      var prev = S ? S.step : 0;
       S = j.state; applyState();
       if (bh) bh.setMood({ flash: 0.6 });
+      if (S.step !== prev) {
+        if (S.step === 1) shock('cool');
+        else if (S.step === 2) shock('warm');
+        else if (S.step === 3) { shock('warm'); verdict('采信 ' + ((S.resolution || {}).winner_claim || '')); }
+        else if (S.step === 4) shock('');
+      }
       if (!$('#drawer').hidden) renderDrawer();
       return new Promise(function (r) { setTimeout(r, 1500); });
     }
@@ -1529,7 +1623,13 @@
       var sup = '';
       if (c.superseded_by) sup += '<div class="note">→ 已被 <b style="color:var(--moss)">' + esc(c.superseded_by) + '</b> 取代</div>';
       if (superseded[c.id]) sup += '<div class="note">→ 取代了 <b>' + esc(superseded[c.id]) + '</b></div>';
-      return '<div class="concl"><div class="top"><span class="who"><i style="background:' + agColor(c.agent_id) + '"></i>' + esc(agName(c.agent_id)) + '</span>' +
+      // 换口径扫光：新定稿（第 4 步写下且仍有效）只扫一次，避免每次重画都闪
+      var cls2 = '';
+      if (st === 'invalid') cls2 = ' invalidated';
+      else if (!c.preset && st === 'valid' && (c.step || 0) >= 4 && !seenFresh[c.id]) {
+        seenFresh[c.id] = 1; cls2 = ' fresh';
+      }
+      return '<div class="concl' + cls2 + '"><div class="top"><span class="who"><i style="background:' + agColor(c.agent_id) + '"></i>' + esc(agName(c.agent_id)) + '</span>' +
         '<span>' + (c.preset ? '预置' : '现场 · 第 ' + c.step + ' 步') + '</span>' +
         '<span class="st ' + st + '">' + stTxt + '</span></div>' +
         '<div class="txt">' + esc(c.text) + '</div>' +

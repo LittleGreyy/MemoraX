@@ -45,6 +45,14 @@ a { color: inherit; text-decoration: none; }
 ::selection { background: rgba(240, 160, 60, .35); }
 
 .stage { position: fixed; inset: 0; overflow: hidden; }
+/* 冲突未决时：屏幕四周一圈琥珀色呼吸边（不挡内容，只做气氛提示） */
+.stage::after {
+  content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none; opacity: 0;
+  box-shadow: inset 0 0 120px 6px rgba(240, 160, 60, .42), inset 0 0 26px 0 rgba(255, 208, 138, .28);
+  transition: opacity .8s ease;
+}
+.stage.conflict::after { opacity: 1; animation: edgePulse 2.4s ease-in-out infinite; }
+@keyframes edgePulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
 .bh-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .dust-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
 .bh-vignette {
@@ -90,6 +98,7 @@ a { color: inherit; text-decoration: none; }
 }
 .brand-meta span { padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: rgba(8, 12, 24, .5); }
 .brand-meta b { color: var(--ink-2); font-weight: 500; }
+.brand-meta i { font-style: normal; color: var(--ink-3); }
 
 /* ---------- 核心命题（左下） ---------- */
 .core-copy {
@@ -174,6 +183,11 @@ a { color: inherit; text-decoration: none; }
   box-shadow: 0 24px 60px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .05);
   transition: transform .45s cubic-bezier(.2, .8, .2, 1), opacity .35s;
 }
+.sheet.turn { animation: sheetTurn .5s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes sheetTurn {
+  0% { opacity: .35; transform: translateY(14px) scale(.985); }
+  100% { opacity: 1; transform: none; }
+}
 .sheet-step { font-family: var(--sans); font-size: 11.5px; font-weight: 600; letter-spacing: .10em; color: var(--amber); }
 .sheet-title {
   margin-top: 5px; font-family: var(--serif); font-weight: 700;
@@ -253,7 +267,11 @@ a { color: inherit; text-decoration: none; }
 /* ---------- 四个视图抽屉 ---------- */
 .drawer {
   position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column;
-  background: #04060e;
+  background:
+    radial-gradient(120% 80% at 50% 0%, rgba(240, 160, 60, .07) 0%, transparent 46%),
+    rgba(4, 6, 14, .94);
+  -webkit-backdrop-filter: blur(14px) saturate(1.1);
+  backdrop-filter: blur(14px) saturate(1.1);
   animation: drawerIn .26s cubic-bezier(.2, .8, .2, 1);
 }
 .drawer[hidden] { display: none; }
@@ -341,7 +359,19 @@ button.chip:hover { border-color: var(--line-2); background: rgba(140, 160, 220,
 .hit.res b { color: var(--moss); }
 
 /* 引用溯源 */
-.concl { padding: 12px 14px; border-radius: 12px; background: rgba(140, 160, 220, .06); margin-bottom: 8px; }
+.concl { padding: 12px 14px; border-radius: 12px; background: rgba(140, 160, 220, .06); margin-bottom: 8px; position: relative; overflow: hidden; }
+/* 换口径扫光：新定稿（supersede 里出现的新结论）进来时扫一道暖光 */
+.concl.fresh { background: rgba(240, 160, 60, .09); box-shadow: inset 0 0 0 1px rgba(240, 160, 60, .35); }
+.concl.fresh::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: -40%; width: 38%;
+  background: linear-gradient(100deg, transparent, rgba(255, 232, 180, .22), transparent);
+  animation: sweep 1.15s .1s cubic-bezier(.2, .7, .3, 1) both;
+}
+@keyframes sweep { from { left: -40%; } to { left: 118%; } }
+/* 失效结论：整条压暗，删除线穿过文本，一眼看出「这条不能用了」 */
+.concl.invalidated { opacity: .58; }
+.concl.invalidated .txt { text-decoration: line-through; text-decoration-color: rgba(240, 138, 120, .55); }
+.concl.invalidated .chain span { text-decoration: line-through; }
 .concl .top { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; font-size: 11px; color: var(--ink-3); }
 .concl .who { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; color: var(--ink-2); }
 .concl .who i { width: 7px; height: 7px; border-radius: 50%; }
@@ -413,6 +443,77 @@ button.chip:hover { border-color: var(--line-2); background: rgba(140, 160, 220,
 .toast.err { border-color: rgba(240, 138, 120, .6); color: var(--brick); }
 
 @keyframes pulse { 0%, 100% { opacity: .55; transform: scale(.9); } 50% { opacity: 1; transform: scale(1.1); } }
+
+/* ---------- 入场仪式（首屏 1.4s，点击任意处跳过） ---------- */
+.intro {
+  position: fixed; inset: 0; z-index: 200; display: grid; place-content: center; justify-items: center;
+  gap: 14px; background: #03050b; color: var(--ink); cursor: pointer;
+  transition: opacity .55s ease, visibility .55s;
+}
+.intro.done { opacity: 0; visibility: hidden; pointer-events: none; }
+.intro-mark { position: relative; width: 96px; height: 96px; display: grid; place-items: center; }
+.intro-ring {
+  position: absolute; inset: 0; border-radius: 50%;
+  border: 1.5px solid transparent;
+  background: conic-gradient(from 0deg, transparent 0 55%, rgba(240, 160, 60, .95) 78%, #ffe6b8 88%, transparent 100%) border-box;
+  -webkit-mask: linear-gradient(#000 0 0) padding-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+  animation: introSpin 1.5s cubic-bezier(.3, .7, .3, 1) infinite;
+}
+.intro-core {
+  width: 34px; height: 34px; border-radius: 50%; background: #000;
+  box-shadow: 0 0 0 1.5px rgba(255, 208, 138, .85), 0 0 34px 8px rgba(240, 160, 60, .45);
+  animation: introPulse 1.2s ease-in-out infinite;
+}
+.intro-title {
+  font-family: var(--serif); font-weight: 700; font-size: clamp(30px, 4vw, 46px); letter-spacing: .04em;
+  animation: introRise .7s .12s cubic-bezier(.2, .8, .2, 1) both;
+}
+.intro-title em {
+  font-style: normal;
+  background: linear-gradient(180deg, #fff 10%, var(--amber-2) 55%, var(--amber) 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.intro-sub {
+  font-family: var(--mono); font-size: 11px; letter-spacing: .22em; color: var(--ink-3);
+  animation: introRise .7s .24s cubic-bezier(.2, .8, .2, 1) both;
+}
+@keyframes introSpin { to { transform: rotate(360deg); } }
+@keyframes introPulse { 0%, 100% { transform: scale(.92); } 50% { transform: scale(1.06); } }
+@keyframes introRise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+
+/* ---------- 转场冲击波：从黑洞中心向外扩散的一圈光 ---------- */
+.shock {
+  position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 2; pointer-events: none;
+  border-radius: 50%; opacity: 0;
+  border: 2px solid rgba(255, 208, 138, .9);
+  box-shadow: 0 0 42px 10px rgba(240, 160, 60, .35), inset 0 0 28px rgba(255, 208, 138, .35);
+  transform: translate(-50%, -50%) scale(.05);
+}
+.shock.go { animation: shockWave .95s cubic-bezier(.16, .84, .3, 1) both; }
+.shock.cool { border-color: rgba(190, 214, 255, .95); box-shadow: 0 0 42px 10px rgba(140, 168, 255, .35), inset 0 0 28px rgba(200, 222, 255, .35); }
+.shock.warm { border-color: rgba(255, 150, 110, .95); box-shadow: 0 0 46px 12px rgba(240, 120, 80, .35), inset 0 0 28px rgba(255, 180, 140, .35); }
+@keyframes shockWave {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(.06); }
+  18% { opacity: .95; }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1); }
+}
+
+/* ---------- 裁决落槌：屏幕中央一闪而过的印章 ---------- */
+.verdict {
+  position: absolute; left: 50%; top: 46%; z-index: 25; pointer-events: none;
+  transform: translate(-50%, -50%) scale(1.5) rotate(-7deg); opacity: 0;
+  font-family: var(--serif); font-weight: 700; font-size: clamp(40px, 6vw, 84px);
+  letter-spacing: .1em; color: #ffe6b8; white-space: nowrap;
+  text-shadow: 0 0 60px rgba(240, 160, 60, .75), 0 4px 24px rgba(0, 0, 0, .8);
+}
+.verdict.go { animation: verdictStamp 1.15s cubic-bezier(.18, .9, .28, 1) both; }
+@keyframes verdictStamp {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(1.55) rotate(-9deg); }
+  16% { opacity: 1; transform: translate(-50%, -50%) scale(1) rotate(-4deg); }
+  70% { opacity: 1; transform: translate(-50%, -50%) scale(1.02) rotate(-4deg); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.16) rotate(-2deg); }
+}
 @keyframes dash { to { stroke-dashoffset: -18; } }
 @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
@@ -463,8 +564,8 @@ button.chip:hover { border-color: var(--line-2); background: rgba(140, 160, 220,
 body.no-webgl .bh-canvas { display: none; }
 body.no-webgl .stage {
   background:
-    radial-gradient(circle at 62% 46%, rgba(255, 208, 138, .34) 0, rgba(240, 160, 60, .16) 9%, transparent 22%),
-    radial-gradient(circle at 62% 46%, #000 0, #000 6.4%, transparent 6.9%),
-    radial-gradient(circle at 62% 46%, rgba(140, 160, 220, .20) 0, rgba(80, 100, 170, .08) 26%, transparent 52%),
+    radial-gradient(circle at 62% 46%, transparent 0 7.4%, rgba(255, 244, 214, .95) 7.7%, rgba(255, 208, 138, .9) 8.6%, rgba(240, 160, 60, .5) 12%, rgba(240, 160, 60, .14) 19%, transparent 28%),
+    radial-gradient(circle at 62% 46%, #000 0, #000 7.4%, transparent 7.7%),
+    radial-gradient(circle at 62% 46%, rgba(160, 178, 240, .30) 7%, rgba(90, 108, 180, .14) 24%, transparent 46%),
     #03050b;
 }

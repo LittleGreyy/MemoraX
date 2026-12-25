@@ -8,10 +8,19 @@
   <link rel="stylesheet" href="blackhole.css">
 </head>
 <body>
+<!-- 入场仪式：首屏 1.4 秒的标题幕，可点击跳过 -->
+<div class="intro" id="intro" aria-hidden="true">
+  <div class="intro-mark"><i class="intro-ring"></i><i class="intro-core"></i></div>
+  <div class="intro-title">记忆<em>黑洞</em></div>
+  <div class="intro-sub">MemoraX · T7 · Agent 记忆网络</div>
+</div>
+
 <div id="stage" class="stage">
   <canvas id="bh-canvas" class="bh-canvas" aria-hidden="true"></canvas>
   <canvas id="dust-canvas" class="dust-canvas" aria-hidden="true"></canvas>
   <div class="bh-vignette" aria-hidden="true"></div>
+  <div class="shock" id="shock" aria-hidden="true"></div>
+  <div class="verdict" id="verdict" aria-hidden="true"></div>
 
   <!-- 背景层：可点击的真实记忆节点，贴在黑洞引力场上 -->
   <svg id="orbits" class="orbits" aria-hidden="true"></svg>

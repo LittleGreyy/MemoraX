@@ -56,8 +56,11 @@
     <button id="btn-auto" class="tool" type="button" title="自动播放整条演示线">
       <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg><span>自动演示</span>
     </button>
-    <button id="btn-views" class="tool" type="button" title="展开四个视图（记忆网络 / 冲突裁决 / 引用溯源 / 时间轴）">
+    <button id="btn-views" class="tool" type="button" title="展开五个视图（记忆网络 / 冲突裁决 / 引用溯源 / 时间轴 / 第 1 天）">
       <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="1"/><rect x="14" y="4" width="7" height="7" rx="1"/><rect x="3" y="13" width="7" height="7" rx="1"/><rect x="14" y="13" width="7" height="7" rx="1"/></svg><span>全部视图</span>
+    </button>
+    <button id="btn-dayone" class="tool" type="button" title="空实现测试：把记忆换成空白，同一个问题 Agent 还剩什么">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8.2"/><path d="M8.6 8.6l6.8 6.8"/><path d="M12 3.8v3.2M12 17v3.2"/></svg><span>空实现测试</span>
     </button>
     <button id="btn-motion" class="tool" type="button" title="开关动效">
       <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span id="motion-label">动效 开</span>
@@ -77,7 +80,7 @@
 
   <div class="toast" id="toast" role="status"></div>
 
-  <!-- 四个视图抽屉 -->
+  <!-- 五个视图抽屉 -->
   <section class="drawer" id="drawer" hidden aria-label="全部视图">
     <div class="drawer-bar">
       <div class="drawer-tabs" id="drawer-tabs" role="tablist"></div>

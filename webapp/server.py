@@ -10,6 +10,7 @@ API（全部返回 JSON，UTF-8）：
     POST /api/demo/step            {action: handoff|conflict|resolve|outcome, ...}
     POST /api/conflict/resolve     {winner_claim, resolver, reason}
     POST /api/search               {query, top_k} → 只读检索验证（看 1 号账本过滤）
+    POST /api/day-one              {question?, agent_id?, claim?} → 只读空实现测试：空库 / 第 1 天 / 当前库各答一次
     POST /api/demo/reset           → 仅离线模式：删临时账本按预置历史重灌
 """
 
@@ -134,6 +135,10 @@ class ApiHandler(BaseHTTPRequestHandler):
             elif path == "/api/demo/reset":
                 result = svc.reset()
                 self._send(200, {"ok": True, "result": result, "state": svc.state()})
+            elif path == "/api/day-one":
+                # 只读「空实现测试 / 第 1 天」：同一个问题在空库 / 第 1 天 / 当前演示库各答一次
+                result = svc.day_one(body.get("question"), body.get("agent_id"), body.get("claim"))
+                self._send(200, {"ok": True, **result})
             else:
                 raise DemoError(f"没有这个接口: {path}", status=404, extra={"code": "not_found"})
         except DemoError as exc:

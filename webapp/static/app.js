@@ -179,6 +179,7 @@
   function bindUI() {
     $('#btn-auto').addEventListener('click', function () { runAuto(); });
     $('#btn-views').addEventListener('click', function () { openDrawer(drawerView); });
+    $('#btn-dayone').addEventListener('click', function () { openDrawer('dayone'); });
     $('#btn-close').addEventListener('click', closeDrawer);
     $('#btn-declare').addEventListener('click', function () { openDeclare(); });
     $('#declare-close').addEventListener('click', closeDeclare);
@@ -1358,7 +1359,7 @@
   }
   function closeDeclare() { var p = $('#declare-panel'); if (p) p.hidden = true; }
 
-  /* ---------------- 四个视图 ---------------- */
+  /* ---------------- 五个视图 ---------------- */
   function openDrawer(view) {
     drawerView = view || 'network';
     $('#drawer').hidden = false;
@@ -1370,7 +1371,7 @@
     document.body.classList.remove('sheet-open');
   }
   function renderDrawer() {
-    var tabs = [['network', '记忆网络'], ['conflict', '冲突裁决'], ['provenance', '引用溯源'], ['timeline', '时间轴']];
+    var tabs = [['network', '记忆网络'], ['conflict', '冲突裁决'], ['provenance', '引用溯源'], ['timeline', '时间轴'], ['dayone', '第 1 天 · 空实现测试']];
     $('#drawer-tabs').innerHTML = tabs.map(function (t) {
       return '<button class="dtab' + (t[0] === drawerView ? ' on' : '') + '" type="button" data-dv="' + t[0] + '">' + t[1] + '</button>';
     }).join('');
@@ -1381,6 +1382,7 @@
     if (drawerView === 'network') body.innerHTML = viewNetwork();
     else if (drawerView === 'conflict') body.innerHTML = viewConflict();
     else if (drawerView === 'provenance') body.innerHTML = viewProvenance();
+    else if (drawerView === 'dayone') body.innerHTML = viewDayOne();
     else body.innerHTML = viewTimeline();
     bindDrawer();
   }
@@ -1446,6 +1448,22 @@
             (h.is_resolution ? ' · 裁决记录' : '') + '<br><span style="color:var(--ink-3)">' + esc(short(h.text, 46)) + '</span></div>';
         }).join('') : '<div class="hit">没有命中（已过账本过滤：被遗忘的草稿检索不到）</div>';
       }).catch(function (e) { toast(e.message, true); });
+    });
+
+    // 第 1 天 · 空实现测试：选预置题 / 自定义提问 → POST /api/day-one → 三栏对照
+    $$('.qchip', body).forEach(function (b) {
+      b.addEventListener('click', function () {
+        dayOneKey = b.dataset.qid;
+        askDayOne(b.dataset.q || '');
+      });
+    });
+    var df = $('#dayone-form', body);
+    if (df) df.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var q = ($('#dayone-q', body).value || '').trim();
+      if (!q) { toast('先写一个问题', true); return; }
+      dayOneKey = 'custom';
+      askDayOne(q);
     });
 
     // 时间轴
@@ -1648,6 +1666,122 @@
       '<div><b style="color:var(--amber-2)">' + counts.stale + '</b><span>需复核</span></div>' +
       '<div><b style="color:var(--brick)">' + counts.invalid + '</b><span>失效</span></div>' +
       '</div></div>' + rows + '</div>';
+  }
+
+  /* ---------------- 第 1 天 · 空实现测试 ----------------
+   * 同一道题问三遍：空库（把记忆换成空白）/ 第 1 天（只写下 1 条记忆）/ 第 21 天（当前演示库）。
+   * 空库与第 1 天是后端沙盘（FakeMemorax + 临时账本），只读，不写演示库。
+   * 结果按「问题 + 角色」缓存在 dayOneCache，重画抽屉不重复请求。
+   */
+  var dayOneCache = {};
+  var dayOneKey = '';
+  function dayOneQuestion() {
+    var d = (S && S.day_one) || {};
+    var qs = d.questions || [];
+    return (qs[0] && qs[0].question) || '首期预算上限多少？';
+  }
+  function viewDayOne() {
+    var d = (S && S.day_one) || {};
+    var qs = d.questions || [];
+    var key = dayOneKey || (qs[0] && qs[0].id) || 'budget';
+    var cached = dayOneCache[key];
+    var q = (qs.filter(function (x) { return x.id === key; })[0] || {}).question ||
+      (cached && cached.question) || dayOneQuestion();
+    var ev = d.eval || null;
+
+    var head = '<div><h2 class="dtitle">第 1 天 · 空实现测试</h2>' +
+      '<p class="dsub">把 MemoraX 记忆换成空白，产品还剩什么？同一道题问三遍：<b>空库</b>（没有任何记忆）→ <b>第 1 天</b>（只写下 1 条记忆）→ <b>第 21 天</b>（当前演示库）。空库与第 1 天是后端沙盘（独立假服务 + 临时账本），只读不写。</p></div>';
+
+    // 题目选择 + 自定义问题
+    var chips = qs.map(function (x) {
+      return '<button class="qchip' + (x.id === key ? ' on' : '') + '" type="button" data-qid="' + esc(x.id) + '" data-q="' + esc(x.question) + '">' + esc(x.question) + '</button>';
+    }).join('');
+    var form = '<div class="card"><h3>选一道题，看三栏对照</h3>' +
+      '<div class="qchips">' + chips + '</div>' +
+      '<form class="dayone-form" id="dayone-form">' +
+      '<input id="dayone-q" maxlength="' + (d.max_question || 120) + '" placeholder="或者自己输入一个问题，如：排期多久？" value="' + esc(q) + '">' +
+      '<button class="act" type="submit" id="dayone-go">' + (cached ? '重新提问' : '提问：看三栏对照') + '</button>' +
+      '</form>' +
+      '<p class="hint" style="margin:8px 0 0">空库与第 1 天的回答由 2 号编排层离线规则引擎生成（不调大模型、不编造），当前库一栏在真实模式下是只读检索真实 MemoraX。</p></div>';
+
+    var body = '';
+    if (cached && cached.question) {
+      var cols = [
+        { k: 'empty', t: '空库', sub: '把记忆换成空白', cls: 'empty' },
+        { k: 'one', t: '第 1 天', sub: '只写下 1 条记忆', cls: 'one' },
+        { k: 'memory', t: '第 21 天', sub: '当前演示库', cls: 'memory' }
+      ];
+      body = '<div class="dayone-grid">' + cols.map(function (c) {
+        var r = cached[c.k] || {};
+        var cites = (r.citations || []);
+        var citeHtml = cites.length ? cites.map(function (ci) {
+          var tag = ci.fact_key || '交接包';
+          return '<div class="dcite"><b>' + esc(tag) + '</b>' + (ci.claim ? ' = ' + esc(short(ci.claim, 26)) : '') +
+            '<span>' + esc(ci.source || '') + '</span></div>';
+        }).join('') : '<div class="dcite none">0 条引用</div>';
+        return '<div class="dayone-col ' + c.cls + '">' +
+          '<div class="dch"><span class="dk">' + esc(c.t) + '</span><span class="ds">' + esc(c.sub) + '</span>' +
+          '<span class="dn">' + (cites.length) + ' 条引用</span></div>' +
+          '<div class="danswer">' + esc(r.answer || '').replace(/\n/g, '<br>') + '</div>' +
+          '<div class="dcites">' + citeHtml + '</div>' +
+          '<div class="dmeta">' + esc((r.store || {}).label || '') + ' · 检索到 ' +
+          ((r.recalled_count || {}).core || 0) + ' 核心 / ' + ((r.recalled_count || {}).handoff || 0) + ' 交接</div>' +
+          '</div>';
+      }).join('') + '</div>';
+
+      // 定性结论：引用数 0 → 1 → N
+      var nE = (cached.empty.citations || []).length;
+      var nO = (cached.one.citations || []).length;
+      var nM = (cached.memory.citations || []).length;
+      body += '<div class="card dayone-verdict"><h3>这一组对照说明什么</h3>' +
+        '<p class="hint" style="margin:0">同一道题「' + esc(cached.question) + '」：空库 <b>' + nE + '</b> 条引用 → 第 1 天 <b>' + nO +
+        '</b> 条引用 → 第 21 天 <b>' + nM + '</b> 条引用。' +
+        (nE === 0 ? '把记忆换成空白后，Agent 只能诚实地说「不能凭空下结论」——<b>产品不成立</b>，记忆是承重墙。' : '') +
+        (nO > 0 ? ' 只写下 1 条记忆，第 1 天的产品就已经能给出带出处的回答。' : '') +
+        '</p></div>';
+    } else {
+      body = '<div class="card"><h3>还没提问</h3><p class="hint">点上面的题目或输入问题，看「空库 / 第 1 天 / 第 21 天」三栏回答差在哪。</p></div>';
+    }
+
+    // 定量：15 题评测（读 web/eval_report.json 的 summary）
+    var evHtml = '';
+    if (ev && ev.with_memory) {
+      var wm = ev.with_memory, nom = ev.without_memory || {};
+      var rows = [
+        ['引用率', wm.citation_rate_pct, nom.citation_rate_pct],
+        ['出处可追溯率', wm.traceable_rate_pct, nom.traceable_rate_pct],
+        ['事实命中率', wm.fact_hit_rate_pct, nom.fact_hit_rate_pct],
+        ['全中题占比', wm.all_keywords_hit_pct, nom.all_keywords_hit_pct],
+        ['引用标注率', wm.bracket_citation_rate_pct, nom.bracket_citation_rate_pct]
+      ].map(function (r) {
+        return '<tr><td>' + r[0] + '</td><td class="num ok">' + r[1] + '%</td><td class="num bad">' + (r[2] == null ? 0 : r[2]) + '%</td></tr>';
+      }).join('');
+      evHtml = '<div class="card"><h3>定量对照 · ' + (ev.questions || 15) + ' 道题</h3>' +
+        '<p class="hint">来自 <code>web/eval_report.json</code>（mode=' + esc(ev.mode || '') + '，engine=' + esc(ev.engine || '') + '）：同一批题，有记忆 vs 无记忆各答一次。</p>' +
+        '<table class="evtable"><thead><tr><th>指标</th><th>有记忆</th><th>无记忆（拿掉 MemoraX）</th></tr></thead><tbody>' + rows +
+        '</tbody></table><p class="hint" style="margin:8px 0 0">引文总数 ' + (wm.total_citations || 0) + ' 条，可追溯 ' +
+        (wm.traceable_citations || 0) + ' 条。口径：回答引擎固定离线规则编排，衡量「记忆检索 + 引用链路」，不是大模型生成质量。</p></div>';
+    } else {
+      evHtml = '<div class="card"><h3>定量对照</h3><p class="hint">还没有 <code>web/eval_report.json</code>：跑 <code>python scripts/eval_memory.py</code>（或 <code>--dry-run</code>）后刷新。</p></div>';
+    }
+
+    return '<div class="dwrap">' + head + form + body + evHtml + '</div>';
+  }
+
+  /* 第 1 天 · 空实现测试：向后端要三栏回答（只读沙盘），缓存后重画抽屉 */
+  function askDayOne(q) {
+    var btn = $('#dayone-go');
+    if (btn) { btn.disabled = true; btn.textContent = '正在问…'; }
+    api('/api/day-one', { question: q }).then(function (j) {
+      var key = dayOneKey || 'custom';
+      dayOneCache[key] = j;
+      dayOneCache.custom = j;
+      dayOneKey = key;
+      if (drawerView === 'dayone') renderDrawer();
+    }).catch(function (e) {
+      toast(e.message, true);
+      if (btn) { btn.disabled = false; btn.textContent = '提问：看三栏对照'; }
+    });
   }
 
   function viewTimeline() {

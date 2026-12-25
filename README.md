@@ -18,6 +18,16 @@ MemoraX 记忆黑客松参赛项目。
 
 一句话命题:让多个 Agent 共享、继承与交接记忆,完成单个 Agent 做不到的长期协作。
 
+## 快速开始（不需要 Key，三条命令）
+
+```bash
+git clone https://github.com/LittleGreyy/MemoraX.git && cd MemoraX
+python webapp/server.py --offline --port 8765   # 离线演示：假服务 + 预置历史，打开 http://127.0.0.1:8765/
+python -m unittest discover -s tests            # 116 个离线测试（不联网、不烧配额）
+```
+
+想接真实 MemoraX：`cp .env.example .env` → 填 `MEMORAX_API_KEY` → 见下文「记忆的使用方式与初始化步骤」。
+
 ## 记忆架构
 
 分四个域,先画清谁写、谁读、谁继承:
@@ -36,6 +46,125 @@ MemoraX 记忆黑客松参赛项目。
 3. **冲突怎么裁** — 同时保留两份说法和出处,交产品 Agent 或人裁决,结果写成新记录并标记 `supersedes`。
 
 交接包固定字段:任务、已确认事实、关键决策及理由、未决问题、下一步、引用了哪几条记忆、不要重复做什么。
+
+## 记忆的使用方式与初始化步骤
+
+> 对应命题手册「提交清单」第一条：README 写清记忆的使用方式与初始化步骤。
+
+### 1. 记什么、分几类、每条有哪些字段
+
+**记什么**：只记「项目事实 / 决策 / 约束 / 未决问题」这类可复用结论，**不存聊天记录原文**（检索会全是噪声）。
+一条记忆 = 一个 `fact_key`（如 `budget`、`mvp_scope`）+ 一个规范说法 `claim`（如 `8000`）+ 正文 + 出处。
+
+| 字段（`metadata`） | 含义 | 示例 |
+|---|---|---|
+| `fact_key` | 事实的稳定编号，冲突比对与引用溯源都靠它 | `budget` |
+| `claim` | 这条事实的规范说法（冲突比对只比它，不做前缀匹配） | `8000` |
+| `domain` | 属于哪个域：`core` / `handoff` / `private` | `core` |
+| `written_at` | **绝对时间**（ISO 8601）。入库一律转绝对时间，「上周」这种相对时间不能用 | `2026-12-05T09:12:00+00:00` |
+| `source` | 出处（谁说的 / 哪份材料）。回答里每条结论都回指它 | `评审会纪要` |
+| `agent_id`（写入者，MemoraX 原生字段） | 主体：谁写的 | `pm` |
+| `origin` | 数据来源标记。预置历史带 `preset:demo-history-v1`，现场产生的不带 | `preset:demo-history-v1` |
+| `to_agent` | 仅交接包：只给谁读 | `writer` |
+| `supersedes` / `resolution` | 仅裁决记录：取代哪条事实、裁决人 / 理由 | `budget` |
+
+> **关于手册建议的「标签、重要度」字段**：我们没有单独的 `tags` / `importance` 列，这是有意的取舍——
+> MemoraX 的检索过滤只认 `agent_id / app_id / session_id / mem_type / created_at`，自定义字段要在返回后本地过滤；
+> 再加两列标签只会增加维护面、不带来检索收益。我们用三个更硬的机制替代：
+> ① `fact_key` 就是结构化标签（检索锚词直接锁定它）；② `domain` 决定可见性（谁能读比「重要度」更关键）；
+> ③ 重要度体现在**协议动作**上——冲突中的事实自动标 `stale`、裁决写 `supersedes`、容量上限 30 条按 `written_at` 淘汰最旧。
+
+### 2. 怎么取（写入 → 检索 → 使用 的闭环）
+
+```python
+from src.memory_store import MemoryStore
+from src.agents import MemoryAgent, build_handoff, resolve
+
+store = MemoryStore()                                # 自动读 .env 里的 MEMORAX_API_KEY
+store.write_core("首期预算上限 8000 元", agent_id="pm", session_id="s1",
+                 fact_key="budget", source="评审会纪要", claim="8000")   # ① 写入（等 success 才返回）
+hits = store.search_core("预算多少？")                # ② 检索（已过冲突账本：旧说法被屏蔽）
+agent = MemoryAgent("pm", store)
+reply = agent.ask("首期预算上限多少？")                # ③ 使用：回答里每条结论带 [fact_key] 出处
+build_handoff(store, "pm", "writer", "s1", "把产品决策交给写作")          # 压缩 3–5 条 + 7 字段交接包
+resolve(store, "budget", "8000", resolver="pm", reason="评审会拍板")      # 冲突裁决写回 supersedes
+```
+
+| 步骤 | 调谁 | 做什么 |
+|---|---|---|
+| 写入 | `MemoryStore.write_core / write_private / write_handoff` | 写 MemoraX（异步 202 → 轮询到 `status=success` → 真实客户端再做落库确认）；同时登记本地事实索引 |
+| 检索 | `MemoryStore.search_core / recall / read_handoff` | 调 MemoraX 检索 → 按域过滤 → 用冲突账本屏蔽被取代 / 已遗忘 / 重建前的旧记录 → 截断到 `top_k` |
+| 使用 | `MemoryAgent.ask` / `build_handoff` / `eval_memory.py` | 把检索结果当**唯一**事实来源拼进回答 / 交接包；每条结论带 `[fact_key]`，可点回出处；记忆里没有就明说「不能凭空下结论」 |
+
+### 3. 初始化步骤（从零到可演示）
+
+**A. 离线（不需要 Key，评委 / 断网兜底都走这条）**
+
+```bash
+git clone https://github.com/LittleGreyy/MemoraX.git && cd MemoraX
+python webapp/server.py --offline --port 8765      # 首次启动自动灌预置历史 16+2+4 条（幂等，可续跑）
+# 打开 http://127.0.0.1:8765/ → 按「交接 → 冲突 → 裁决 → 结果变化」走一遍
+python -m unittest discover -s tests               # 116 个离线测试
+python scripts/smoke_test.py --dry-run             # 全链路冒烟（写入→检索→冲突→裁决→遗忘→容量→预置→重载）
+```
+
+离线模式用 1 号 `FakeMemorax`（按开发者文档 v0.1.0 建模的假服务）+ 独立账本 `conflict_ledger.web.json`，
+不碰真实 MemoraX、不烧配额；代码路径与真实模式**完全同一条**（同一个 `MemoryStore` / `MemoryAgent`）。
+
+**B. 真实 MemoraX（有 Key 时）**
+
+```bash
+cp .env.example .env            # 填 MEMORAX_API_KEY=...（.env 已 gitignore，绝不提交）
+python scripts/smoke_test.py    # ① 冒烟：每次换新 app_id=t7-agent-memory-smoke-<时间>，不碰演示数据，可反复跑
+python scripts/seed_history.py  # ② 灌预置历史（幂等可续跑，结尾对账 16/16）
+python scripts/demo_chain.py    # ③ 跑 9 步接力 → web/trace.json + trace.js（live）
+python scripts/eval_memory.py   # ④ 15 题有/无记忆对比评测（只读检索）→ web/eval_report.{json,md,js}
+python webapp/server.py --live --port 8765   # ⑤ 真实模式界面（不提供重置：MemoraX 没有删除接口）
+```
+
+> 预置历史脚本 `scripts/seed_history.py` 灌的是**演示剧本数据**（16 条核心事实 + 2 份交接包 + 4 条私有草稿），
+> 每条带 `origin=preset:demo-history-v1` 与过去的 13 位毫秒 `timestamp`，页面与文档都如实标「预置」。详见 [docs/01](docs/01-预置历史说明.md)。
+
+### 4. 「第 1 天」体验（没有历史时产品也要成立）
+
+预置历史是为了演示「积累之后」，但**第 1 天不能是空的**：
+
+- **页面可现场点**：顶栏「空实现测试」/ 抽屉第五个视图「第 1 天 · 空实现测试」，同一道题问三遍——
+  **空库**（把记忆换成空白）→ **第 1 天**（只写下 1 条记忆）→ **第 21 天**（当前演示库），三栏并排看回答怎么从「不能凭空下结论」长成带出处的完整答案。
+  空库与第 1 天是后端沙盘（独立假服务 + 临时账本，只读不写，不碰真实服务）。
+- **真实入口**：`POST /api/day-one {question?, agent_id?, claim?}` 返回三栏回答；`GET /api/state` 的 `day_one` 字段带预置问题与评测摘要。
+- **第 1 天就有的东西**：写第一条记忆时就有 `fact_key` / `source` / 绝对时间，第 1 天起每条回答就带出处、可溯源；
+  没有记忆时 `MemoryAgent.ask` 的离线回答是「共享核心记忆里没有检索到与问题直接相关的事实，我不能凭空下结论」——**不编数字**。
+
+## 空实现测试：拿掉 MemoraX，作品还剩什么
+
+评审规则：把记忆换成空白，产品仍几乎完整可用 = 记忆只是装饰；产品直接不成立 = 记忆是承重墙。
+
+| 把 MemoraX 换成空白 | 会发生什么 | 代码 / 证据 |
+|---|---|---|
+| 交接 | `read_handoff` 读不到任何交接包 → 写作 Agent 没有「已确认事实 / 未决问题」，第一句话无法体现继承 | `src/agents.py::_offline_answer`（无 handoff 分支）；页面「第 1 天 · 空实现测试」空库栏 |
+| 冲突 | 没有两份说法可比 → 冲突检测无从发生，裁决台永远空着 | `src/memory_store.py::detect_conflict` 依赖检索；`webapp/service.py::step_conflict` 检出 `detected=false` |
+| 引用溯源 | 没有 `fact_key` / `source` → 每条结论无法点回记忆，`citation_rate = 0` | `web/eval_report.json`：无记忆组五项指标全 0%，27 条引文 → 0 条 |
+| 回答 | 只能给通用建议（「先做用户调研、再定 MVP」），不能给出任何具体数字 | `src/agents.py::ask_without_memory`；`webapp/service.py::day_one` 空库栏 |
+| 可视化 | 黑洞轨道上没有任何节点、没有轨道、没有交接弧线 | `webapp/static/app.js::nodeSpecs` 全部来自 `/api/state` 的 facts / handoffs / private |
+
+**空实现测试怎么现场做**：打开页面 → 顶栏「空实现测试」→ 点一道题 → 左边「空库」栏就是答案：0 条引用、0 条核心、0 条交接、
+「共享核心记忆里没有检索到与问题直接相关的事实，我不能凭空下结论」。再点右边「第 21 天」栏：2 条引用、继承交接包、每条带出处。
+（`scripts/eval_memory.py` 的 15 题有/无记忆对照是同一件事的定量版：有记忆五项 100%，无记忆全 0%。）
+
+## 评分维度自检（对应通用评分标准）
+
+| 维度 | 权重 | 我们的证据 |
+|---|---:|---|
+| 记忆核心性 | 30% | 空实现测试见上（无记忆全 0%）；页面可点三栏对照；`eval_memory.py` 15 题定量 |
+| 产品完成度 | 25% | 一条线走完「预置 → 交接 → 冲突 → 裁决 → 结果变化」；116 个离线测试；真实服务踩坑 8 条已修；原子写账本 + 失败回滚 + 幂等重试 |
+| 创新性 | 20% | 「记忆黑洞」：把记忆域 / 交接 / 冲突映射成引力轨道，裁决 = 两条说法钉在视界两侧；`supersedes` 写回新记忆而非覆盖；容量 30 条淘汰最旧 |
+| 技术实现 | 15% | 四域隔离（`user_id` + `metadata.domain`）；异步写入轮询 + 落库确认 + 重试；冲突账本本地软删除（MemoraX 无删除接口）；重建屏蔽 `rebuilt_at`；写入失败账本回滚 |
+| 现场呈现 | 10% | 一键离线演示（不需要 Key / 网络）；10 分钟讲稿 + 视频分镜（docs/04）；数据声明入口；`--dry-run` 不覆盖 live 数据 |
+
+**加分观察点**：记忆可视化（黑洞 + 五视图）✓ / 带出处的回答（每条结论 `[fact_key]` 可点回出处）✓ /
+遗忘与隐私（私有域 `user_id` 隔离、软删除、容量淘汰、`forget` 后重建屏蔽）✓ /
+真实数据（live `web/trace.json` 与 `web/eval_report.json` 来自真实 MemoraX，预置剧本如实声明，不虚构用户反馈）✓
 
 ## 评委在看什么
 
@@ -88,18 +217,18 @@ src/
 tests/
 ├── test_memory_layer.py  离线测试：假服务按文档建模，不烧配额（73 个：1 号 70 + 2 号 3）
 ├── test_agents.py        编排层离线测试：接力 / 交接压缩 / 冲突裁决 / 对照 / 子句选条（14 个）
-└── test_presenter.py     呈现层后端测试：预置状态 / 步骤顺序 / 裁决 / 结果变化 / 重置（14 个）
+└── test_presenter.py     呈现层后端测试：预置状态 / 步骤顺序 / 裁决 / 结果变化 / 重置 / 空实现测试（29 个）
 scripts/
 ├── seed_history.py     预置历史种子：调研→产品→写作 21 天 16 条事实 + 2 份交接 + 4 条私有（全为预置剧本数据）
 ├── smoke_test.py       全链路冒烟：写入→检索→冲突→裁决→遗忘→容量→预置→重载
 ├── demo_chain.py       编排演示入口：跑完整条接力链路，产出 web/trace.json 给 3 号界面
 └── eval_memory.py      对比评测：15 题 有记忆 vs 无记忆，产出 web/eval_report.{json,md,js}
-webapp/                 3 号呈现层（记忆黑洞版）：记忆网络 + 冲突裁决 + 引用溯源（零依赖，离线可跑）
+webapp/                 3 号呈现层（记忆黑洞版）：记忆网络 + 冲突裁决 + 引用溯源 + 第 1 天（零依赖，离线可跑）
 ├── server.py           HTTP 服务（标准库 ThreadingHTTPServer）
-├── service.py          PresenterService：只读消费 MemoryStore 视图 + 现场 4 步剧本
+├── service.py          PresenterService：只读消费 MemoryStore 视图 + 现场 4 步剧本 + day_one 空实现测试
 ├── bootstrap.py        离线（FakeMemorax + 预置历史）/ 真实（MemoraxClient）两种装配
 ├── demo_contract.json  2 号 → 3 号输出契约样例（预置剧本，页面「数据声明」如实标注）
-├── static/             index.html / blackhole.js / blackhole.css / app.js（WebGL 黑洞 + 原生 JS，无构建）
+├── static/             index.html / blackhole.js（WebGL 黑洞）/ textures.js（行星贴图）/ blackhole.css / app.js / card.html
 └── README.md           3 号交付说明：启动、演示路径、API、契约、声明
 web/                    2 号界面（早期版）：记忆网络图 / 冲突裁决台 / 有·无记忆对照 / 对比评测面板
 ├── index.html          读 web/trace.json（或 trace.js）离线回放
@@ -122,10 +251,10 @@ docs/
 常用命令（都不需要 Key）：
 
 ```bash
-python -m unittest discover -s tests            # 全部离线测试（共 101 个：记忆层 73 + 编排层 14 + 呈现层 14）
+python -m unittest discover -s tests            # 全部离线测试（共 116 个：记忆层 73 + 编排层 14 + 呈现层 29）
 python -m unittest tests.test_memory_layer -v   # 记忆层单元测试（73 个）
 python -m unittest tests.test_agents -v         # 编排层测试（14 个）
-python -m unittest tests.test_presenter -v      # 呈现层后端测试（14 个）
+python -m unittest tests.test_presenter -v      # 呈现层后端测试（29 个）
 python scripts/smoke_test.py --dry-run          # 全链路冒烟，假服务 + 临时账本
 python scripts/seed_history.py --list           # 看预置历史清单（不写）
 python scripts/seed_history.py --dry-run        # 假服务走一遍灌入，临时账本
@@ -137,9 +266,14 @@ python webapp/server.py --offline --port 8765   # 3 号呈现层（记忆黑洞�
 
 ### 呈现层（3 号）：让记忆被看见
 
-`python webapp/server.py --offline` 起来后打开 `http://127.0.0.1:8765/`，一条演示路径走完
-**交接 → 冲突 → 裁决 → 结果变化**：三列 Agent 记忆网络（谁写 / 谁读 / 谁继承，可按视角切换）、
-预算 3000 vs 8000 并排 + 证据 + 现场裁决、裁决前后同一问题的检索对比、每条结论可展开出处链。
+`python webapp/server.py --offline` 起来后打开 `http://127.0.0.1:8765/`，整屏是**按广义相对论测地线真实渲染的 WebGL 黑洞**
+（`blackhole.js` 片元着色器，72 步数值积分）：三个 Agent 的行星、事实 / 私有草稿 / 交接包是绕黑洞公转的轨道节点
+（`textures.js` 逐像素程序化贴图），冲突时两条说法钉在视界两侧、整屏转琥珀色。
+
+一条演示路径走完**交接 → 冲突 → 裁决 → 结果变化**：右下「当前一幕」卡片推进四步；「全部视图」抽屉收着
+**记忆网络 / 冲突裁决 / 引用溯源 / 时间轴** 四个视图（冲突页 3000 vs 8000 并排 + 证据 + 现场裁决 + 裁决前后检索对比；
+引用溯源每条结论可展开出处链，被取代的旧说法标红）；顶栏还有**「空实现测试」**（第 1 天三栏对照）与**「数据声明」**（预置 / 现场 / 评测口径）。
+入场仪式、转场冲击波、裁决落槌印章、数字滚动、换口径扫光等动效遵循 `prefers-reduced-motion`；无 WebGL 时自动回退成 CSS 黑洞。
 详见 [webapp/README.md](webapp/README.md)。离线模式下用 1 号 `FakeMemorax` 假服务 + 独立账本
 `conflict_ledger.web.json`，不碰演示数据；有 `.env` 时可 `--live` 走真实服务（不提供重置）。
 

@@ -17,6 +17,8 @@
 import copy
 import json
 import os
+import shutil
+import tempfile
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -29,9 +31,45 @@ DEFAULT_CONTRACT = Path(__file__).with_name("demo_contract.json")
 DEFAULT_LEDGER_OFFLINE = ROOT / "conflict_ledger.web.json"
 DEFAULT_SNAPSHOT = ROOT / "conflict_ledger.web.snapshot.json"
 STEP_LOG = ROOT / "webapp_demo_log.json"
+EVAL_REPORT = ROOT / "web" / "eval_report.json"
 
 SEED_NAME = "demo-history-v1"
 PRESET_ORIGIN = "preset:demo-history-v1"
+
+# 「第 1 天 / 空实现测试」视图的可选问题（都用库里真实存在的事实，离线/真实模式都能答）
+DAY_ONE_QUESTIONS = (
+    {"id": "budget", "agent": "pm", "question": "首期预算上限多少？"},
+    {"id": "users", "agent": "researcher", "question": "目标用户是谁？"},
+    {"id": "mixed", "agent": "writer", "question": "立项书里预算、目标用户和 MVP 范围怎么写？"},
+)
+DAY_ONE_MAX_Q = 120      # 现场自定义问题最长 120 字，避免把超长文本塞进检索
+DAY_ONE_MAX_CLAIM = 80   # 第一条记忆的说法最长 80 字
+DAY_ONE_DEFAULT_CLAIM = "首期预算 3000 元（学生会创业基金上限）"
+DAY_ONE_DEFAULT_SOURCE = "第 1 天 · 手动写下的第一条记忆"
+_DAY_ONE_AGENTS = ("researcher", "pm", "writer")
+
+# eval_report.json 的 mtime 缓存：只在文件变化时重新读，/api/state 每次调用不重复解析
+_EVAL_CACHE = {"mtime": None, "data": None}
+
+
+def _eval_summary():
+    """只读 web/eval_report.json 的 summary（15 题有/无记忆对比）。缺失或损坏返回 None，不抛错。"""
+    try:
+        st = os.stat(EVAL_REPORT)
+    except OSError:
+        return None
+    if _EVAL_CACHE["mtime"] != st.st_mtime:
+        try:
+            with open(EVAL_REPORT, encoding="utf-8") as f:
+                raw = json.load(f)
+        except (OSError, ValueError):
+            return None
+        summary = raw.get("summary") if isinstance(raw, dict) else None
+        if not isinstance(summary, dict):
+            return None
+        _EVAL_CACHE["data"] = summary
+        _EVAL_CACHE["mtime"] = st.st_mtime
+    return copy.deepcopy(_EVAL_CACHE["data"])
 
 # 页面上的演示路径：交接 → 冲突 → 裁决 → 结果变化
 STEPS = (
@@ -265,6 +303,13 @@ class PresenterService:
             },
             "agent_activity": agent_activity,
             "live_log": self._read_log(),
+            "day_one": {
+                "questions": [dict(q) for q in DAY_ONE_QUESTIONS],
+                "default_claim": DAY_ONE_DEFAULT_CLAIM,
+                "max_question": DAY_ONE_MAX_Q,
+                "max_claim": DAY_ONE_MAX_CLAIM,
+                "eval": _eval_summary(),
+            },
             "generated_at": _now_iso(),
         }
 
@@ -758,6 +803,91 @@ class PresenterService:
                     "score": h.get("score"),
                 })
             return {"query": q, "hits": out, "count": len(out)}
+
+    # ---------- 第 1 天 / 空实现测试（只读：用临时空库问同一个问题，看「没有记忆」时产品还剩什么）----------
+    def _sandbox_store(self, ledger_path):
+        """本地沙盘 MemoryStore：独立的 FakeMemorax 实例 + 临时账本，和演示库/真实服务完全隔离。
+
+        空实现测试要的是「把记忆换成空白」，所以空库和第 1 天的库都不能碰真实 MemoraX
+        （否则既会读到真库，又会烧配额）。沙盘只用来回答「没有记忆时 Agent 会说什么」。
+        """
+        from src.fake_memorax import FakeMemorax
+        return MemoryStore(client=FakeMemorax(), ledger_path=ledger_path,
+                           app_id=getattr(self.store, "app_id", None))
+
+    def day_one(self, question=None, agent_id=None, claim=None):
+        """同一个问题问三遍：空库（空实现测试）/ 第 1 天（只有 1 条记忆）/ 当前演示库。
+
+        只读：空库和第 1 天的库都是本地沙盘（FakeMemorax + 系统临时目录里的临时账本，
+        查完即删），不写当前账本 / 快照 / 日志，也不碰真实 MemoraX。
+        - question 为空时用预置的第一道题；agent_id 不合法回退到该题的角色。
+        - claim 是「第 1 天手动写下的第一条记忆」的说法（不传或空串用默认值）。
+        """
+        with self._lock:
+            # 只接受字符串（数字 / 数组 / 对象一律当没传，走默认值），避免把脏输入拼进检索
+            q = (question if isinstance(question, str) else "").strip()
+            if not q:
+                q = DAY_ONE_QUESTIONS[0]["question"]
+            if len(q) > DAY_ONE_MAX_Q:
+                self._err("question_too_long", f"问题最多 {DAY_ONE_MAX_Q} 个字", 400)
+            aid = (agent_id if isinstance(agent_id, str) else "").strip()
+            if aid not in _DAY_ONE_AGENTS:
+                aid = DAY_ONE_QUESTIONS[0]["agent"]
+            first_claim = ((claim if isinstance(claim, str) else "").strip()[:DAY_ONE_MAX_CLAIM]
+                           or DAY_ONE_DEFAULT_CLAIM)
+
+            from src.agents import MemoryAgent  # 延迟导入：service 的其它接口不依赖编排层
+
+            tmp_dir = tempfile.mkdtemp(prefix="memorax-day1-")
+            try:
+                # 1) 空库：第 1 天之前，什么都还没写 → 「空实现测试」
+                empty_store = self._sandbox_store(os.path.join(tmp_dir, "empty.json"))
+                empty_reply = MemoryAgent(aid, empty_store, top_k=5).ask(q, use_llm=False)
+                # 2) 第 1 天：空库 + 刚写下的第一条记忆（只在沙盘里，不写演示库）
+                one_store = self._sandbox_store(os.path.join(tmp_dir, "day1.json"))
+                one_store.write_core(
+                    first_claim, agent_id=aid, session_id="day1",
+                    fact_key="first_memory", source=DAY_ONE_DEFAULT_SOURCE,
+                    claim=first_claim, check_conflict=False,
+                )
+                one_reply = MemoryAgent(aid, one_store, top_k=5).ask(q, use_llm=False)
+            finally:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+
+            # 3) 现在的演示库（积累 21 天后；真实模式下这一步是只读检索真实 MemoraX）
+            memory_reply = MemoryAgent(aid, self.store, top_k=5).ask(q, use_llm=False)
+
+            def pack(reply, store_meta):
+                return {
+                    "answer": reply.get("answer", ""),
+                    "citations": [
+                        {"fact_key": c.get("fact_key"), "claim": c.get("claim"),
+                         "source": c.get("source"), "agent_id": c.get("agent_id"),
+                         "preset": c.get("preset")}
+                        for c in reply.get("citations", [])
+                    ],
+                    "recalled_count": reply.get("recalled_count", {}),
+                    "inherited_handoff": bool(reply.get("inherited_handoff")),
+                    "engine": reply.get("engine"),
+                    "store": store_meta,
+                }
+
+            return {
+                "question": q,
+                "agent_id": aid,
+                "agent_name": (memory_reply.get("agent_name") or aid),
+                "claim": first_claim,
+                "empty": pack(empty_reply, {"facts": 0, "handoffs": 0, "label": "空库 · 还没有任何记忆"}),
+                "one": pack(one_reply, {"facts": 1, "handoffs": 0, "label": "第 1 天 · 刚写下 1 条记忆"}),
+                "memory": pack(memory_reply, {
+                    "facts": len(self.store.list_facts()),
+                    "handoffs": len(self._live_state.get("handoffs", [])) + 2,
+                    "label": "第 21 天 · 当前演示库",
+                }),
+                "read_only": True,
+                "sandbox": True,
+                "sandbox_note": "空库与第 1 天是本地沙盘（独立 FakeMemorax + 临时账本），只读不写；当前库一栏在真实模式下为只读检索。",
+            }
 
     # ---------- 重置（只允许离线模式：MemoraX 没有删除接口，真服务数据删不掉）----------
     def reset(self):

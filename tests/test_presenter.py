@@ -394,6 +394,76 @@ class PresenterTest(unittest.TestCase):
         entry = s["conflicts"]["budget"]
         self.assertEqual([c["claim"] for c in entry["claims"]], ["3000", "8000"])
 
+    # ---- 第 1 天 / 空实现测试 ----
+    def test_day_one_empty_store_admits_it_has_nothing(self):
+        """空库：把记忆换成空白，Agent 必须承认没有依据，不能凭空给数字。"""
+        r = self.svc.day_one()
+        self.assertTrue(r["read_only"])
+        self.assertTrue(r["sandbox"])
+        self.assertEqual(r["empty"]["store"]["facts"], 0)
+        self.assertEqual(r["empty"]["citations"], [])
+        self.assertEqual(r["empty"]["recalled_count"], {"core": 0, "handoff": 0, "private": 0})
+        self.assertIn("不能凭空下结论", r["empty"]["answer"])
+        self.assertFalse(r["empty"]["inherited_handoff"])
+
+    def test_day_one_one_memory_then_accumulated(self):
+        """第 1 天只有 1 条记忆 → 1 条引用；当前演示库（21 天）→ 引用更多且继承交接包。"""
+        r = self.svc.day_one("首期预算上限多少？")
+        self.assertEqual(r["one"]["store"]["facts"], 1)
+        self.assertEqual([c["fact_key"] for c in r["one"]["citations"]], ["first_memory"])
+        self.assertEqual(r["one"]["store"]["handoffs"], 0)
+        self.assertGreaterEqual(len(r["memory"]["citations"]), 1)
+        self.assertTrue(r["memory"]["inherited_handoff"])
+        self.assertEqual(r["memory"]["store"]["facts"], 16)
+        # 同一道题，引用数随记忆积累单调变多：0 → 1 → N
+        self.assertLess(len(r["empty"]["citations"]), len(r["one"]["citations"]))
+        self.assertLess(len(r["one"]["citations"]), len(r["memory"]["citations"]))
+
+    def test_day_one_is_read_only_and_isolated(self):
+        """沙盘不写演示库：账本、快照、日志都不变。"""
+        ledger_before = open(self.svc.store.ledger_path, encoding="utf-8").read()
+        state_before = self.svc.state()
+        self.svc.day_one("目标用户是谁？")
+        self.svc.day_one("立项书里预算、目标用户和 MVP 范围怎么写？", agent_id="writer", claim="预算 8000 元")
+        self.assertEqual(open(self.svc.store.ledger_path, encoding="utf-8").read(), ledger_before)
+        state_after = self.svc.state()
+        self.assertEqual(state_after["summary"]["facts_count"], 16)
+        self.assertEqual(state_after["summary"]["live_facts"], 0)
+        self.assertEqual(state_after["step"], state_before["step"])
+        self.assertEqual(len(self.svc.store.list_facts()), 16)
+        # 现场日志没有多出任何事件（day_one 是只读的）
+        log_path = os.path.join(self.tmp, "log.json")
+        self.assertFalse(os.path.exists(log_path) and os.path.getsize(log_path) > 2)
+
+    def test_day_one_question_limits_and_fallbacks(self):
+        # 空问题 → 用预置第一题；未知 agent → 回退到该题角色
+        r = self.svc.day_one("", agent_id="nobody")
+        self.assertEqual(r["question"], "首期预算上限多少？")
+        self.assertEqual(r["agent_id"], "pm")
+        # 超长问题 → 400 question_too_long
+        with self.assertRaises(DemoError) as ctx:
+            self.svc.day_one("问" * 200)
+        self.assertEqual(ctx.exception.status, 400)
+        self.assertEqual(ctx.exception.extra["code"], "question_too_long")
+        # 第一条记忆的说法留空 → 用默认值；超长 → 截断到 80 字
+        r = self.svc.day_one(claim="  ")
+        self.assertEqual(r["claim"], "首期预算 3000 元（学生会创业基金上限）")
+        r = self.svc.day_one(claim="长" * 200)
+        self.assertEqual(len(r["claim"]), 80)
+
+    def test_state_day_one_payload_and_eval_summary(self):
+        s = self.svc.state()
+        d = s["day_one"]
+        self.assertEqual(len(d["questions"]), 3)
+        self.assertEqual(d["max_question"], 120)
+        self.assertIn("default_claim", d)
+        # web/eval_report.json 存在时带 summary（有/无记忆五项指标）
+        if os.path.exists(os.path.join(ROOT, "web", "eval_report.json")):
+            self.assertIsNotNone(d["eval"])
+            self.assertIn("with_memory", d["eval"])
+            self.assertEqual(d["eval"]["with_memory"]["citation_rate_pct"], 100.0)
+            self.assertEqual(d["eval"]["without_memory"]["citation_rate_pct"], 0.0)
+
 
 class PresenterHttpTest(unittest.TestCase):
     """HTTP 层边界：用真实 socket 起一个临时端口，只测路由与错误码。"""
@@ -466,6 +536,29 @@ class PresenterHttpTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(data["step"], 0)
         self.assertIn("mode_note", data)
+        self.assertIn("day_one", data)
+
+    def test_day_one_route(self):
+        status, data = self._req("POST", "/api/day-one", {})
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["empty"]["citations"], [])
+        self.assertEqual(data["one"]["store"]["facts"], 1)
+        self.assertGreaterEqual(len(data["memory"]["citations"]), 1)
+        # 自定义问题 + 角色
+        status, data = self._req("POST", "/api/day-one", {"question": "排期多久？", "agent_id": "pm"})
+        self.assertEqual(status, 200)
+        self.assertEqual(data["question"], "排期多久？")
+        self.assertEqual(data["agent_id"], "pm")
+        # 超长问题 → 400
+        status, data = self._req("POST", "/api/day-one", {"question": "问" * 200})
+        self.assertEqual(status, 400)
+        self.assertEqual(data["code"], "question_too_long")
+        # 非字符串问题按空处理 → 用预置第一题，不 500
+        status, data = self._req("POST", "/api/day-one", {"question": 123, "agent_id": ["x"]})
+        self.assertEqual(status, 200)
+        self.assertEqual(data["question"], "首期预算上限多少？")
+        self.assertEqual(data["agent_id"], "pm")
 
 
 if __name__ == "__main__":

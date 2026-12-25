@@ -172,6 +172,18 @@
           </tbody>
         </table>
       </div>
+      <div style="margin-top:7px; border-top:1px dashed var(--line); padding-top:6px">
+        <table>
+          <thead><tr><th>每条记忆的字段（metadata）</th><th style="width:150px">说明</th></tr></thead>
+          <tbody>
+            <tr><td><span class="mono">fact_key</span> · <span class="mono">claim</span></td><td>事实编号 + 规范说法（冲突只比 claim，不做前缀匹配）</td></tr>
+            <tr><td><span class="mono">domain</span> · <span class="mono">agent_id</span> · <span class="mono">to_agent</span></td><td>哪个域 · 谁写的 · 交接包给谁</td></tr>
+            <tr><td><span class="mono">written_at</span> · <span class="mono">source</span> · <span class="mono">origin</span></td><td>绝对时间 · 出处 · 预置标记（现场不带）</td></tr>
+            <tr><td><span class="mono">supersedes</span> · <span class="mono">resolution</span></td><td>裁决记录：取代哪条 + 裁决人 / 理由</td></tr>
+          </tbody>
+        </table>
+        <div style="font-size:9.5px;color:#8a97b5;margin-top:3px">标签 / 重要度不单独建列：fact_key 即结构化标签，domain 即可见性边界，重要度体现在协议动作（冲突标 stale / 裁决写 supersedes / 容量 30 条淘汰最旧）。</div>
+      </div>
     </div>
 
     <div class="box">
@@ -224,8 +236,16 @@
     <div class="sub" id="d-mode">—</div>
   </div>
 
+  <div class="box" style="margin-top:9px">
+    <h2><span class="n">6</span>第 1 天 · 空实现测试 <small>拿掉 MemoraX，作品还剩什么</small></h2>
+    <div style="font-size:11px;color:var(--ink-2);line-height:1.75">
+      同一个问题问三遍：<b>空库</b>（把记忆换成空白）→ 0 条引用，回答「共享核心记忆里没有检索到与问题直接相关的事实，我不能凭空下结论」；<b>第 1 天</b>（刚写下 1 条记忆）→ 1 条引用、带出处；<b>第 21 天</b>（当前演示库）→ 继承交接包 + 多条引用。
+      现场入口：页面顶栏「空实现测试」按钮，或 <span class="mono">POST /api/day-one</span>。空库与第 1 天是本地沙盘（独立 FakeMemorax + 临时账本），只读、不写演示库、不碰真实服务。
+    </div>
+  </div>
+
   <footer>
-    <div><b>分工</b> 1 号 记忆协议层（四域 / 交接包 / 冲突账本 / 容量）· 2 号 Agent 编排层 · 3 号 呈现层（本页 + 记忆网络 / 冲突裁决 / 引用溯源）</div>
+    <div><b>分工</b> 1 号 记忆协议层（四域 / 交接包 / 冲突账本 / 容量）· 2 号 Agent 编排层 · 3 号 呈现层（本页 + 记忆网络 / 冲突裁决 / 引用溯源 / 第 1 天）</div>
     <div><b>仓库</b> github.com/LittleGreyy/MemoraX · <b>页面</b> 127.0.0.1:8765</div>
   </footer>
 </div>

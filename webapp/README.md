@@ -116,6 +116,7 @@ python webapp/server.py --live --port 8765
 | `r5-card-print-one-page.png` | 说明卡 `card.html` 的打印态：白底深字、整张压进一页 A4（`printToPDF` 实测 1 页） |
 | `r6-conflict-labels-clean.png` | 第 2 步冲突：说法大字「3000 / 8000」会绕着黑洞转，转到行星名底下时自动上让，不再叠字 |
 | `r6-step4-labels-clean.png` | 第 4 步：写作扇区 3 条现场事实标签按 3 级错开 + 每帧避让，实测 0 重叠 |
+| `r8-live-mode-step1.png` | 真实模式（`server.py --live`，v8 命名空间）第 1 步：顶栏「模式 真实 MemoraxClient」、共享核心 18/30（16 预置 + 2 条现场写入）、交接包 3（2 预置 + 1 现场） |
 
 > 旧版（星场版 / 星云版）截图保留在 `docs/screenshots/` 根目录与 `docs/screenshots/cosmos/`，仅作历史对照；当前界面以 `blackhole/` 为准。
 

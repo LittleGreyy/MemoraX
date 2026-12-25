@@ -17,3 +17,6 @@ conflict_ledger*.tmp
 # 呈现层运行时文件（离线演示临时账本 / 现场快照 / 写入日志）
 webapp_demo_log.json
 conflict_ledger.web*.json
+
+# 桌面启动器写的服务日志
+.webapp-server.log

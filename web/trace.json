@@ -1,11 +1,11 @@
 {
   "meta": {
     "title": "T7 · Agent 记忆网络 · 演示轨迹",
-    "generated_at": "2026-12-25T04:25:41.977813+00:00",
+    "generated_at": "2026-12-25T12:50:14.803212+00:00",
     "mode": "live",
     "engine": "offline",
     "app_id": "t7-agent-memory",
-    "session_id": "live-20261225-122344",
+    "session_id": "live-20261225-204829",
     "declared": "预置历史为演示剧本数据（metadata.origin=preset:demo-history-v1）；现场步骤由本脚本实时写入。dry-run 使用离线假服务，不代表真实 MemoraX 返回。",
     "agents": {
       "researcher": {
@@ -55,93 +55,93 @@
       "citations": [
         {
           "display": "本校大二大三学生",
-          "id": "67426af5-b50a-4c7a-8a50-877b629b3c27",
+          "id": "68565f9d-daed-411d-b66c-139126e18099",
           "fact_key": "users",
           "domain": "core",
           "bucket": "core",
           "claim": "本校大二大三学生",
-          "text": "当前项目的目标用户为本校大二、大三学生。",
+          "text": "当前任务的目标用户为本校大二、大三学生。",
           "source": "预置剧本·访谈记录",
           "agent_id": "researcher",
-          "written_at": "2026-12-04T15:30:29.190000+00:00",
+          "written_at": "2026-12-05T12:43:59.155000+00:00",
           "resolution": false,
           "preset": true,
           "origin": "preset:demo-history-v1",
-          "semantic": 0.6078
+          "semantic": 0.5834
         },
         {
           "display": "3000",
-          "id": "6d1a8b2c-62f9-4e98-bc64-6c32fa89c932",
+          "id": "ebf2196a-4864-41cf-a571-d946fb62b224",
           "fact_key": "budget",
           "domain": "core",
           "bucket": "core",
           "claim": "3000",
-          "text": "小程序首期预算上限为3000元，资金来源于学生会创业基金。",
+          "text": "小程序首期的预算上限为3000元。\n小程序首期的预算资金来源于学生会创业基金。",
           "source": "预置剧本·访谈记录",
           "agent_id": "researcher",
-          "written_at": "2026-12-04T15:30:29.190000+00:00",
+          "written_at": "2026-12-05T12:43:59.155000+00:00",
           "resolution": false,
           "preset": true,
           "origin": "preset:demo-history-v1",
-          "semantic": 0.6721
+          "semantic": 0.7114
         },
         {
           "display": "新书贵且二手交易信息乱",
-          "id": "9f33a57d-1e71-45a9-a56d-a6b1eec0caaf",
+          "id": "60bfd4e1-f55f-4a94-87dd-deb99ac642ea",
           "fact_key": "pain_point",
           "domain": "core",
           "bucket": "core",
           "claim": "新书贵且二手交易信息乱",
-          "text": "2026年12月5日的对话记录了用户痛点：新书价格较高，一门课三本新书约180元；二手书交易依赖微信群，存在信息混乱及线下见面预约困难的问题。",
+          "text": "2026年12月6日，用户指出当前存在两大痛点：一是新书价格昂贵，一门课程所需的三本新书约需180元；二是二手书交易主要依赖微信群，导致信息混乱且线下见面协调困难。",
           "source": "预置剧本·访谈记录",
           "agent_id": "researcher",
-          "written_at": "2026-12-05T15:30:29.190000+00:00",
+          "written_at": "2026-12-06T12:43:59.155000+00:00",
           "resolution": false,
           "preset": true,
           "origin": "preset:demo-history-v1",
-          "semantic": 0.4299
+          "semantic": 0.5914
         }
       ],
       "private_notes": [
         {
-          "display": "2026年12月4日的访谈原声草稿中，学生反馈教材费用高昂（一门课三本书新书需180元），且购书群消息刷屏严重。",
-          "id": "88f9a6ec-d448-4682-a471-0f7ecd8174f2",
+          "display": "2026年12月7日的调研备忘指出，由于问卷回收率偏低且样本主要集中于本班同学，因此所得结论仅具有参考价值。",
+          "id": "325a9ded-e956-4520-96e6-71793f106fd2",
           "fact_key": null,
           "domain": "private",
           "bucket": "private",
-          "claim": "2026年12月4日的访谈原声草稿中，学生反馈教材费用高昂（一门课三本书新书需180元），且购书群消息刷屏严重。",
-          "text": "2026年12月4日的访谈原声草稿中，学生反馈教材费用高昂（一门课三本书新书需180元），且购书群消息刷屏严重。",
+          "claim": "2026年12月7日的调研备忘指出，由于问卷回收率偏低且样本主要集中于本班同学，因此所得结论仅具有参考价值。",
+          "text": "2026年12月7日的调研备忘指出，由于问卷回收率偏低且样本主要集中于本班同学，因此所得结论仅具有参考价值。",
           "source": "私有草稿",
           "agent_id": "researcher",
-          "written_at": "2026-12-04T15:30:29.190000+00:00",
+          "written_at": "2026-12-07T12:43:59.155000+00:00",
           "resolution": false,
           "preset": true,
           "origin": "preset:demo-history-v1",
-          "semantic": 0.4308
+          "semantic": 0.4746
         },
         {
-          "display": "2026年12月6日的调研备忘指出，由于问卷回收率偏低且样本主要集中于本班同学，当前得出的结论仅具参考价值。",
-          "id": "04de1a67-1f89-4ac0-9cd3-fc661ba522d7",
+          "display": "2026年12月5日的访谈原声草稿中，学生反映课程教材费用高昂（单本新书达180元）以及购书群内信息刷屏严重的问题。",
+          "id": "b30e3275-4be2-4318-9b56-3e50253d6835",
           "fact_key": null,
           "domain": "private",
           "bucket": "private",
-          "claim": "2026年12月6日的调研备忘指出，由于问卷回收率偏低且样本主要集中于本班同学，当前得出的结论仅具参考价值。",
-          "text": "2026年12月6日的调研备忘指出，由于问卷回收率偏低且样本主要集中于本班同学，当前得出的结论仅具参考价值。",
+          "claim": "2026年12月5日的访谈原声草稿中，学生反映课程教材费用高昂（单本新书达180元）以及购书群内信息刷屏严重的问题。",
+          "text": "2026年12月5日的访谈原声草稿中，学生反映课程教材费用高昂（单本新书达180元）以及购书群内信息刷屏严重的问题。",
           "source": "私有草稿",
           "agent_id": "researcher",
-          "written_at": "2026-12-06T15:30:29.190000+00:00",
+          "written_at": "2026-12-05T12:43:59.155000+00:00",
           "resolution": false,
           "preset": true,
           "origin": "preset:demo-history-v1",
-          "semantic": 0.4899
+          "semantic": 0.3658
         }
       ],
       "evidence": [
         {
           "fact_key": "users",
           "clause": "目标用户",
-          "score": 1.2036,
-          "semantic": 0.6078,
+          "score": 1.2012,
+          "semantic": 0.5834,
           "precision": 0.1429,
           "anchor": true,
           "agent_id": "researcher"
@@ -149,18 +149,18 @@
         {
           "fact_key": "budget",
           "clause": "预算上限",
-          "score": 1.1744,
-          "semantic": 0.6721,
-          "precision": 0.1071,
+          "score": 1.1711,
+          "semantic": 0.7114,
+          "precision": 0.1,
           "anchor": true,
           "agent_id": "researcher"
         },
         {
           "fact_key": "pain_point",
           "clause": "用户痛点",
-          "score": 1.0825,
-          "semantic": 0.4299,
-          "precision": 0.0395,
+          "score": 1.0821,
+          "semantic": 0.5914,
+          "precision": 0.023,
           "anchor": true,
           "agent_id": "researcher"
         }
@@ -191,7 +191,7 @@
       "from": "researcher",
       "to": "pm",
       "task": "把调研结论交给产品，确定 MVP 范围、预算与排期",
-      "task_id": "25168a1e-9483-44c0-89bd-316cd2b9d901",
+      "task_id": "5a1587f9-bc91-47a0-88b6-3dc5bb711ed9",
       "packet": {
         "task": "把调研结论交给产品，确定 MVP 范围、预算与排期",
         "confirmed_facts": [
@@ -252,12 +252,12 @@
       "agent_name": "产品 Agent",
       "question": "基于调研交接，MVP 做什么、预算怎么定、排期多久？",
       "with_memory": true,
-      "answer": "【产品 Agent】我接手了 researcher 的交接包：已确认事实——3000（出处：预置剧本·访谈记录）；校内微信群与闲鱼（出处：预置剧本·竞品分析）；演示用样本说明（出处：预置剧本·方法说明）；本校大二大三学生（出处：预置剧本·访谈记录）；新书贵且二手交易信息乱（出处：预置剧本·访谈记录）；未决问题——预算 3000 元够不够同时做开发与推广？；首版要不要在线支付？。\n结论（方括号是记忆编号，可回溯出处）：\n1. 3000 —— 出处：预置剧本·访谈记录，记录者：researcher [budget]\n2. 只做开学季教材专区 —— 出处：预置剧本·产品评审，记录者：pm [mvp_scope]\n3. 4周排期 —— 出处：预置剧本·排期表，记录者：pm [schedule]\n（另：我的私有草稿域里有 1 条相关草稿，仅本人可见，不算引用、未写入共享核心。）\n以上回答只使用了检索到的 4 条记忆作为依据（不含私有草稿）。",
+      "answer": "【产品 Agent】我接手了 researcher 的交接包：已确认事实——3000（出处：预置剧本·访谈记录）；校内微信群与闲鱼（出处：预置剧本·竞品分析）；演示用样本说明（出处：预置剧本·方法说明）；本校大二大三学生（出处：预置剧本·访谈记录）；新书贵且二手交易信息乱（出处：预置剧本·访谈记录）；未决问题——预算 3000 元够不够同时做开发与推广？；首版要不要在线支付？。\n结论（方括号是记忆编号，可回溯出处）：\n1. 只做开学季教材专区 —— 出处：预置剧本·产品评审，记录者：pm [mvp_scope]\n2. 3000 —— 出处：预置剧本·访谈记录，记录者：researcher [budget]\n3. 4周排期 —— 出处：预置剧本·排期表，记录者：pm [schedule]\n（另：我的私有草稿域里有 1 条相关草稿，仅本人可见，不算引用、未写入共享核心。）\n以上回答只使用了检索到的 4 条记忆作为依据（不含私有草稿）。",
       "engine": "offline",
       "citations": [
         {
           "display": "【交接】researcher → pm\n任务：把调研结论交给产品，确定 MVP 范围、预算与排期\n已确认事实：(1) 3000（出处：预置剧本·访谈记录）；(2) 校内微信群与闲鱼（出处：预置剧本·竞品分析）；(3) 演示用样本说明（出处：预置剧本·方法说明）；(4) 本校大二大三学生（出处：预置剧本·访谈记录）；(5) 新书贵且二手交易信息乱（出处：预置剧本·访谈记录）\n关键决策及理由：3000（出处：预置剧本·访谈记录）\n未决问题：(1) 预算 3000 元够不够同时做开发与推广？；(2) 首版要不要在线支付？\n下一步：(1) 产品在 3 天内给出 MVP 范围；(2) 确认排期与成功指标\n引用记忆：(1) budget；(2) competitor；(3) research_sample；(4) users；(5) pain_point\n不要重复做：不要重新做用户访谈；不要重复验证「新书贵」这个结论",
-          "id": "82afe8f4-e355-47df-9a50-c3cbc8ba4ce8",
+          "id": "25664faa-2746-44ad-9dd2-9bcc193dc753",
           "fact_key": null,
           "domain": "handoff",
           "bucket": "handoff",
@@ -265,104 +265,104 @@
           "text": "【交接】researcher → pm\n任务：把调研结论交给产品，确定 MVP 范围、预算与排期\n已确认事实：(1) 3000（出处：预置剧本·访谈记录）；(2) 校内微信群与闲鱼（出处：预置剧本·竞品分析）；(3) 演示用样本说明（出处：预置剧本·方法说明）；(4) 本校大二大三学生（出处：预置剧本·访谈记录）；(5) 新书贵且二手交易信息乱（出处：预置剧本·访谈记录）\n关键决策及理由：3000（出处：预置剧本·访谈记录）\n未决问题：(1) 预算 3000 元够不够同时做开发与推广？；(2) 首版要不要在线支付？\n下一步：(1) 产品在 3 天内给出 MVP 范围；(2) 确认排期与成功指标\n引用记忆：(1) budget；(2) competitor；(3) research_sample；(4) users；(5) pain_point\n不要重复做：不要重新做用户访谈；不要重复验证「新书贵」这个结论",
           "source": "交接包",
           "agent_id": "researcher",
-          "written_at": "2026-12-25T04:23:50.947717+00:00",
+          "written_at": "2026-12-25T12:48:34.069402+00:00",
           "resolution": false,
           "preset": false,
           "origin": null,
-          "semantic": 0.5437
-        },
-        {
-          "display": "3000",
-          "id": "6d1a8b2c-62f9-4e98-bc64-6c32fa89c932",
-          "fact_key": "budget",
-          "domain": "core",
-          "bucket": "core",
-          "claim": "3000",
-          "text": "小程序首期预算上限为3000元，资金来源于学生会创业基金。",
-          "source": "预置剧本·访谈记录",
-          "agent_id": "researcher",
-          "written_at": "2026-12-04T15:30:29.190000+00:00",
-          "resolution": false,
-          "preset": true,
-          "origin": "preset:demo-history-v1",
-          "semantic": 0.5652
+          "semantic": 0.4815
         },
         {
           "display": "只做开学季教材专区",
-          "id": "bec81464-dfb1-41cb-a36d-d5a4870a8be2",
+          "id": "bd47acea-d9b8-4266-a3fb-0a4d29c34220",
           "fact_key": "mvp_scope",
           "domain": "core",
           "bucket": "core",
           "claim": "只做开学季教材专区",
-          "text": "2026年12月12日的对话中，用户确定了MVP范围为“开学季教材专区”，核心功能包括发布二手书、按书名或课程搜索、站内私信以及线下自提。该版本将采用预置剧本数据以支持上述流程。",
+          "text": "2026年12月13日的对话确定了MVP范围，仅包含“开学季教材专区”功能。该版本支持发布二手书、按书名或课程搜索、站内私信及线下自提，并预置了剧本数据。",
           "source": "预置剧本·产品评审",
           "agent_id": "pm",
-          "written_at": "2026-12-12T15:30:29.190000+00:00",
+          "written_at": "2026-12-13T12:43:59.155000+00:00",
           "resolution": false,
           "preset": true,
           "origin": "preset:demo-history-v1",
-          "semantic": 0.5714
+          "semantic": 0.6498
+        },
+        {
+          "display": "3000",
+          "id": "ebf2196a-4864-41cf-a571-d946fb62b224",
+          "fact_key": "budget",
+          "domain": "core",
+          "bucket": "core",
+          "claim": "3000",
+          "text": "小程序首期的预算上限为3000元。\n小程序首期的预算资金来源于学生会创业基金。",
+          "source": "预置剧本·访谈记录",
+          "agent_id": "researcher",
+          "written_at": "2026-12-05T12:43:59.155000+00:00",
+          "resolution": false,
+          "preset": true,
+          "origin": "preset:demo-history-v1",
+          "semantic": 0.5576
         },
         {
           "display": "4周排期",
-          "id": "96952f56-e879-42bf-a87a-a2949efb83ab",
+          "id": "6dc89250-1690-4909-8d16-9bf029032148",
           "fact_key": "schedule",
           "domain": "core",
           "bucket": "core",
           "claim": "4周排期",
-          "text": "当前用户制定了“预置剧本数据”项目的排期，整体采用4周节奏：第1至2周完成原型开发；第3周在两个班级进行试用；第4周赶在开学季上线。下一步计划是产品在 3 天内给出 MVP 范围，并确认排期与成功指标。",
+          "text": "2026年12月14日记录的预置剧本里程碑时间表显示：开发阶段从第1周起，历时14天完成原型；随后进行7天的2个班级内测；最后用7天对接开学季上线。",
           "source": "预置剧本·排期表",
           "agent_id": "pm",
-          "written_at": "2026-12-14T04:22:33.484000+00:00",
+          "written_at": "2026-12-14T12:43:59.155000+00:00",
           "resolution": false,
           "preset": true,
           "origin": "preset:demo-history-v1",
-          "semantic": 0.5461
+          "semantic": 0.5798
         }
       ],
       "private_notes": [
         {
-          "display": "2026年12月12日，用户在产品脑暴草稿（预置剧本）中提到，曾纠结是否开发在线支付功能，最终为压缩预算决定将其砍掉。",
-          "id": "efba1923-9a71-4f09-9eb9-5c547263daa7",
+          "display": "2026年12月13日的产品脑暴草稿显示，团队曾纠结于是否开发在线支付功能，最终为压缩预算决定将其砍掉。",
+          "id": "b2494eef-aff3-40f1-950c-c7b7903d388f",
           "fact_key": null,
           "domain": "private",
           "bucket": "private",
-          "claim": "2026年12月12日，用户在产品脑暴草稿（预置剧本）中提到，曾纠结是否开发在线支付功能，最终为压缩预算决定将其砍掉。",
-          "text": "2026年12月12日，用户在产品脑暴草稿（预置剧本）中提到，曾纠结是否开发在线支付功能，最终为压缩预算决定将其砍掉。",
+          "claim": "2026年12月13日的产品脑暴草稿显示，团队曾纠结于是否开发在线支付功能，最终为压缩预算决定将其砍掉。",
+          "text": "2026年12月13日的产品脑暴草稿显示，团队曾纠结于是否开发在线支付功能，最终为压缩预算决定将其砍掉。",
           "source": "私有草稿",
           "agent_id": "pm",
-          "written_at": "2026-12-12T15:30:29.190000+00:00",
+          "written_at": "2026-12-13T12:43:59.155000+00:00",
           "resolution": false,
           "preset": true,
           "origin": "preset:demo-history-v1",
-          "semantic": 0.535
+          "semantic": 0.5756
         }
       ],
       "evidence": [
         {
-          "fact_key": "budget",
-          "clause": "预算",
-          "score": 1.0922,
-          "semantic": 0.5652,
-          "precision": 0.0357,
-          "anchor": true,
-          "agent_id": "researcher"
-        },
-        {
           "fact_key": "mvp_scope",
           "clause": "MVP",
-          "score": 1.0794,
-          "semantic": 0.5714,
-          "precision": 0.0222,
+          "score": 1.0903,
+          "semantic": 0.6498,
+          "precision": 0.0253,
           "anchor": true,
           "agent_id": "pm"
         },
         {
+          "fact_key": "budget",
+          "clause": "预算",
+          "score": 1.0891,
+          "semantic": 0.5576,
+          "precision": 0.0333,
+          "anchor": true,
+          "agent_id": "researcher"
+        },
+        {
           "fact_key": "schedule",
           "clause": "排期",
-          "score": 1.0651,
-          "semantic": 0.5461,
-          "precision": 0.0105,
+          "score": 1.0713,
+          "semantic": 0.5798,
+          "precision": 0.0133,
           "anchor": true,
           "agent_id": "pm"
         }
@@ -429,7 +429,7 @@
             "claim": "3000",
             "source": "预置剧本·访谈记录",
             "agent_id": "researcher",
-            "at": "2026-12-25T04:24:40.496995+00:00",
+            "at": "2026-12-25T12:49:27.545619+00:00",
             "fact_key": "budget",
             "preset": true
           },
@@ -437,7 +437,7 @@
             "claim": "8000",
             "source": "现场·产品评审会",
             "agent_id": "pm",
-            "at": "2026-12-25T04:24:40.497018+00:00",
+            "at": "2026-12-25T12:49:27.545642+00:00",
             "fact_key": "budget",
             "preset": false
           }
@@ -466,7 +466,7 @@
       "resolver": "pm",
       "reason": "产品评审会拍板：推广必须做，预算按 8000 元",
       "supersedes": "budget",
-      "resolution_task_id": "45ca41b3-2efe-4aed-883e-d7061feb667d",
+      "resolution_task_id": "c1e1dd19-8158-406d-9407-8477bcde5548",
       "conflict": {
         "fact_key": "budget",
         "claims": [
@@ -474,7 +474,7 @@
             "claim": "3000",
             "source": "预置剧本·访谈记录",
             "agent_id": "researcher",
-            "at": "2026-12-25T04:24:40.496995+00:00",
+            "at": "2026-12-25T12:49:27.545619+00:00",
             "superseded": true,
             "fact_key": "budget",
             "preset": true
@@ -483,7 +483,7 @@
             "claim": "8000",
             "source": "现场·产品评审会",
             "agent_id": "pm",
-            "at": "2026-12-25T04:24:40.497018+00:00",
+            "at": "2026-12-25T12:49:27.545642+00:00",
             "superseded": false,
             "fact_key": "budget",
             "preset": false
@@ -496,9 +496,10 @@
           "winner_source": "现场·产品评审会",
           "resolver": "pm",
           "reason": "产品评审会拍板：推广必须做，预算按 8000 元",
-          "at": "2026-12-25T04:24:40.515663+00:00",
+          "at": "2026-12-25T12:49:27.561129+00:00",
           "supersedes": "budget",
-          "resolution_task_id": "45ca41b3-2efe-4aed-883e-d7061feb667d"
+          "resolution_task_id": "c1e1dd19-8158-406d-9407-8477bcde5548",
+          "resolution_id": "a1833f545db343759ddf76f218ce4f17"
         },
         "history_count": 0
       },
@@ -521,20 +522,20 @@
       "fact_key": "budget",
       "hits": [
         {
-          "display": "小程序首期预算上限为8000元，资金来源于学生会创业基金，该金额包含开学季推广费用。产品评审会拍板决定推广必须做，并将预算定为8000元。",
-          "id": "3ea58ddc-e2e5-4dee-a6d4-1df319a8ca3b",
+          "display": "小程序首期的预算上限为8000元。",
+          "id": "2126310c-57ee-48f7-a0f8-5851ee1f1d45",
           "fact_key": "budget",
           "domain": "core",
           "bucket": "core",
           "claim": "8000",
-          "text": "小程序首期预算上限为8000元，资金来源于学生会创业基金，该金额包含开学季推广费用。产品评审会拍板决定推广必须做，并将预算定为8000元。",
+          "text": "小程序首期的预算上限为8000元。",
           "source": "现场·产品评审会",
           "agent_id": "pm",
-          "written_at": "2026-12-25T04:24:40.515663+00:00",
+          "written_at": "2026-12-25T12:49:27.561129+00:00",
           "resolution": true,
           "preset": false,
           "origin": null,
-          "semantic": 0.5764
+          "semantic": 0.5581
         }
       ],
       "summary": {
@@ -555,7 +556,7 @@
       "from": "pm",
       "to": "writer",
       "task": "根据产品决策撰写立项书，每条结论标注来源",
-      "task_id": "8042843e-f6ee-45c5-8e0e-ad782c3c2603",
+      "task_id": "57dd03d3-dc1c-42b0-81a2-108cb9e9f3c7",
       "packet": {
         "task": "根据产品决策撰写立项书，每条结论标注来源",
         "confirmed_facts": [
@@ -620,12 +621,12 @@
       "agent_name": "写作 Agent",
       "question": "立项书里预算、目标用户和 MVP 范围怎么写？",
       "with_memory": true,
-      "answer": "【写作 Agent】我接手了 pm 的交接包：已确认事实——只做开学季教材专区（出处：预置剧本·产品评审）；不做支付物流和多校区（出处：预置剧本·产品评审）；首版不抽成（出处：预置剧本·产品评审）；8000（出处：现场·产品评审会）；4周排期（出处：预置剧本·排期表）；未决问题——定金预算按最终裁决口径写；种子库存 50 本书从哪来？。\n结论（方括号是记忆编号，可回溯出处）：\n1. 本校大二大三学生 —— 出处：预置剧本·访谈记录，记录者：researcher [users]\n2. 只做开学季教材专区 —— 出处：预置剧本·产品评审，记录者：pm [mvp_scope]\n3. 小程序首期预算上限为8000元，资金来源于学生会创业基金，该金额包含开学季推广费用。产品评审会拍板决定推广必须做，并将预算定为8000元。 —— 出处：现场·产品评审会，记录者：pm [budget]\n（另：我的私有草稿域里有 1 条相关草稿，仅本人可见，不算引用、未写入共享核心。）\n以上回答只使用了检索到的 4 条记忆作为依据（不含私有草稿）。",
+      "answer": "【写作 Agent】我接手了 pm 的交接包：已确认事实——只做开学季教材专区（出处：预置剧本·产品评审）；不做支付物流和多校区（出处：预置剧本·产品评审）；首版不抽成（出处：预置剧本·产品评审）；8000（出处：现场·产品评审会）；4周排期（出处：预置剧本·排期表）；未决问题——定金预算按最终裁决口径写；种子库存 50 本书从哪来？。\n结论（方括号是记忆编号，可回溯出处）：\n1. 本校大二大三学生 —— 出处：预置剧本·访谈记录，记录者：researcher [users]\n2. 小程序首期的预算上限为8000元。 —— 出处：现场·产品评审会，记录者：pm [budget]\n3. 只做开学季教材专区 —— 出处：预置剧本·产品评审，记录者：pm [mvp_scope]\n（另：我的私有草稿域里有 1 条相关草稿，仅本人可见，不算引用、未写入共享核心。）\n以上回答只使用了检索到的 4 条记忆作为依据（不含私有草稿）。",
       "engine": "offline",
       "citations": [
         {
           "display": "【交接】pm → writer\n任务：根据产品决策撰写立项书，每条结论标注来源\n已确认事实：(1) 只做开学季教材专区（出处：预置剧本·产品评审）；(2) 不做支付物流和多校区（出处：预置剧本·产品评审）；(3) 首版不抽成（出处：预置剧本·产品评审）；(4) 8000（出处：现场·产品评审会）；(5) 4周排期（出处：预置剧本·排期表）\n关键决策及理由：(1) 只做开学季教材专区（出处：预置剧本·产品评审）；(2) 不做支付物流和多校区（出处：预置剧本·产品评审）；(3) 首版不抽成（出处：预置剧本·产品评审）；(4) 8000（出处：现场·产品评审会）；(5) 4周排期（出处：预置剧本·排期表）\n未决问题：(1) 定金预算按最终裁决口径写；(2) 种子库存 50 本书从哪来？\n下一步：(1) 3 天内交立项书初稿；(2) 把风险与对策写进第 3 章\n引用记忆：(1) mvp_scope；(2) out_of_scope；(3) revenue_model；(4) budget；(5) schedule\n不要重复做：不要重新讨论 MVP 范围；不要推翻已定的技术选型",
-          "id": "56708588-ecdf-4b1b-8e49-f1d129faccd2",
+          "id": "c6a0481e-cf0e-4164-b5df-a93bfd0c2caa",
           "fact_key": null,
           "domain": "handoff",
           "bucket": "handoff",
@@ -633,104 +634,104 @@
           "text": "【交接】pm → writer\n任务：根据产品决策撰写立项书，每条结论标注来源\n已确认事实：(1) 只做开学季教材专区（出处：预置剧本·产品评审）；(2) 不做支付物流和多校区（出处：预置剧本·产品评审）；(3) 首版不抽成（出处：预置剧本·产品评审）；(4) 8000（出处：现场·产品评审会）；(5) 4周排期（出处：预置剧本·排期表）\n关键决策及理由：(1) 只做开学季教材专区（出处：预置剧本·产品评审）；(2) 不做支付物流和多校区（出处：预置剧本·产品评审）；(3) 首版不抽成（出处：预置剧本·产品评审）；(4) 8000（出处：现场·产品评审会）；(5) 4周排期（出处：预置剧本·排期表）\n未决问题：(1) 定金预算按最终裁决口径写；(2) 种子库存 50 本书从哪来？\n下一步：(1) 3 天内交立项书初稿；(2) 把风险与对策写进第 3 章\n引用记忆：(1) mvp_scope；(2) out_of_scope；(3) revenue_model；(4) budget；(5) schedule\n不要重复做：不要重新讨论 MVP 范围；不要推翻已定的技术选型",
           "source": "交接包",
           "agent_id": "pm",
-          "written_at": "2026-12-25T04:24:55.752426+00:00",
+          "written_at": "2026-12-25T12:49:39.321620+00:00",
           "resolution": false,
           "preset": false,
           "origin": null,
-          "semantic": 0.6711
+          "semantic": 0.5288
         },
         {
           "display": "本校大二大三学生",
-          "id": "67426af5-b50a-4c7a-8a50-877b629b3c27",
+          "id": "68565f9d-daed-411d-b66c-139126e18099",
           "fact_key": "users",
           "domain": "core",
           "bucket": "core",
           "claim": "本校大二大三学生",
-          "text": "当前项目的目标用户为本校大二、大三学生。",
+          "text": "当前任务的目标用户为本校大二、大三学生。",
           "source": "预置剧本·访谈记录",
           "agent_id": "researcher",
-          "written_at": "2026-12-04T15:30:29.190000+00:00",
+          "written_at": "2026-12-05T12:43:59.155000+00:00",
           "resolution": false,
           "preset": true,
           "origin": "preset:demo-history-v1",
-          "semantic": 0.6078
+          "semantic": 0.5834
         },
         {
-          "display": "只做开学季教材专区",
-          "id": "804c4533-cc8c-445b-a538-a20d81c8193a",
-          "fact_key": "mvp_scope",
-          "domain": "core",
-          "bucket": "core",
-          "claim": "只做开学季教材专区",
-          "text": "2026年12月12日的对话中，用户确定了MVP范围为“开学季教材专区”，核心功能包括发布二手书、按书名或课程搜索、站内私信以及线下自提。该版本将采用预置剧本数据以支持上述流程。",
-          "source": "预置剧本·产品评审",
-          "agent_id": "pm",
-          "written_at": "2026-12-12T15:30:29.190000+00:00",
-          "resolution": false,
-          "preset": true,
-          "origin": "preset:demo-history-v1",
-          "semantic": 0.4258
-        },
-        {
-          "display": "小程序首期预算上限为8000元，资金来源于学生会创业基金，该金额包含开学季推广费用。产品评审会拍板决定推广必须做，并将预算定为8000元。",
-          "id": "3ea58ddc-e2e5-4dee-a6d4-1df319a8ca3b",
+          "display": "小程序首期的预算上限为8000元。",
+          "id": "2126310c-57ee-48f7-a0f8-5851ee1f1d45",
           "fact_key": "budget",
           "domain": "core",
           "bucket": "core",
           "claim": "8000",
-          "text": "小程序首期预算上限为8000元，资金来源于学生会创业基金，该金额包含开学季推广费用。产品评审会拍板决定推广必须做，并将预算定为8000元。",
+          "text": "小程序首期的预算上限为8000元。",
           "source": "现场·产品评审会",
           "agent_id": "pm",
-          "written_at": "2026-12-25T04:24:40.515663+00:00",
+          "written_at": "2026-12-25T12:49:27.561129+00:00",
           "resolution": true,
           "preset": false,
           "origin": null,
-          "semantic": 0.5875
+          "semantic": 0.5274
+        },
+        {
+          "display": "只做开学季教材专区",
+          "id": "c2adefa9-4956-49c2-af87-8c1654689a6e",
+          "fact_key": "mvp_scope",
+          "domain": "core",
+          "bucket": "core",
+          "claim": "只做开学季教材专区",
+          "text": "2026年12月13日的对话确定了MVP范围，仅包含“开学季教材专区”功能。该版本支持发布二手书、按书名或课程搜索、站内私信及线下自提，并预置了剧本数据。",
+          "source": "预置剧本·产品评审",
+          "agent_id": "pm",
+          "written_at": "2026-12-13T12:43:59.155000+00:00",
+          "resolution": false,
+          "preset": true,
+          "origin": "preset:demo-history-v1",
+          "semantic": 0.4466
         }
       ],
       "private_notes": [
         {
-          "display": "2026年12月19日，用户提供了预置剧本形式的立项书提纲草稿，包含背景与痛点、产品方案、风险与对策、预算与排期四个主要部分。",
-          "id": "94a2ba87-ba08-4b7d-9a01-773a1a2d4a6b",
+          "display": "2026年12月20日，用户提供了立项书提纲草稿（预置剧本），包含背景与痛点、产品方案、风险与对策、预算与排期四个部分。",
+          "id": "06738e5e-ed9c-4d73-9ee2-83b15e844efe",
           "fact_key": null,
           "domain": "private",
           "bucket": "private",
-          "claim": "2026年12月19日，用户提供了预置剧本形式的立项书提纲草稿，包含背景与痛点、产品方案、风险与对策、预算与排期四个主要部分。",
-          "text": "2026年12月19日，用户提供了预置剧本形式的立项书提纲草稿，包含背景与痛点、产品方案、风险与对策、预算与排期四个主要部分。",
+          "claim": "2026年12月20日，用户提供了立项书提纲草稿（预置剧本），包含背景与痛点、产品方案、风险与对策、预算与排期四个部分。",
+          "text": "2026年12月20日，用户提供了立项书提纲草稿（预置剧本），包含背景与痛点、产品方案、风险与对策、预算与排期四个部分。",
           "source": "私有草稿",
           "agent_id": "writer",
-          "written_at": "2026-12-19T15:30:29.190000+00:00",
+          "written_at": "2026-12-20T12:43:59.155000+00:00",
           "resolution": false,
           "preset": true,
           "origin": "preset:demo-history-v1",
-          "semantic": 0.6692
+          "semantic": 0.6751
         }
       ],
       "evidence": [
         {
           "fact_key": "users",
           "clause": "目标用户",
-          "score": 1.2036,
-          "semantic": 0.6078,
+          "score": 1.2012,
+          "semantic": 0.5834,
           "precision": 0.1429,
           "anchor": true,
           "agent_id": "researcher"
         },
         {
-          "fact_key": "mvp_scope",
-          "clause": "MVP",
-          "score": 1.0794,
-          "semantic": 0.5714,
-          "precision": 0.0222,
+          "fact_key": "budget",
+          "clause": "立项书里预算",
+          "score": 1.1152,
+          "semantic": 0.5274,
+          "precision": 0.0625,
           "anchor": true,
           "agent_id": "pm"
         },
         {
-          "fact_key": "budget",
-          "clause": "立项书里预算",
-          "score": 1.0751,
-          "semantic": 0.5875,
-          "precision": 0.0164,
+          "fact_key": "mvp_scope",
+          "clause": "MVP",
+          "score": 1.0903,
+          "semantic": 0.6498,
+          "precision": 0.0253,
           "anchor": true,
           "agent_id": "pm"
         }
@@ -798,12 +799,12 @@
         "agent_name": "写作 Agent",
         "question": "立项书里预算、目标用户和 MVP 范围怎么写？",
         "with_memory": true,
-        "answer": "【写作 Agent】我接手了 pm 的交接包：已确认事实——只做开学季教材专区（出处：预置剧本·产品评审）；不做支付物流和多校区（出处：预置剧本·产品评审）；首版不抽成（出处：预置剧本·产品评审）；8000（出处：现场·产品评审会）；4周排期（出处：预置剧本·排期表）；未决问题——定金预算按最终裁决口径写；种子库存 50 本书从哪来？。\n结论（方括号是记忆编号，可回溯出处）：\n1. 本校大二大三学生 —— 出处：预置剧本·访谈记录，记录者：researcher [users]\n2. 只做开学季教材专区 —— 出处：预置剧本·产品评审，记录者：pm [mvp_scope]\n3. 小程序首期预算上限为8000元，资金来源于学生会创业基金，该金额包含开学季推广费用。产品评审会拍板决定推广必须做，并将预算定为8000元。 —— 出处：现场·产品评审会，记录者：pm [budget]\n（另：我的私有草稿域里有 1 条相关草稿，仅本人可见，不算引用、未写入共享核心。）\n以上回答只使用了检索到的 4 条记忆作为依据（不含私有草稿）。",
+        "answer": "【写作 Agent】我接手了 pm 的交接包：已确认事实——只做开学季教材专区（出处：预置剧本·产品评审）；不做支付物流和多校区（出处：预置剧本·产品评审）；首版不抽成（出处：预置剧本·产品评审）；8000（出处：现场·产品评审会）；4周排期（出处：预置剧本·排期表）；未决问题——定金预算按最终裁决口径写；种子库存 50 本书从哪来？。\n结论（方括号是记忆编号，可回溯出处）：\n1. 本校大二大三学生 —— 出处：预置剧本·访谈记录，记录者：researcher [users]\n2. 小程序首期的预算上限为8000元。 —— 出处：现场·产品评审会，记录者：pm [budget]\n3. 只做开学季教材专区 —— 出处：预置剧本·产品评审，记录者：pm [mvp_scope]\n（另：我的私有草稿域里有 1 条相关草稿，仅本人可见，不算引用、未写入共享核心。）\n以上回答只使用了检索到的 4 条记忆作为依据（不含私有草稿）。",
         "engine": "offline",
         "citations": [
           {
             "display": "【交接】pm → writer\n任务：根据产品决策撰写立项书，每条结论标注来源\n已确认事实：(1) 只做开学季教材专区（出处：预置剧本·产品评审）；(2) 不做支付物流和多校区（出处：预置剧本·产品评审）；(3) 首版不抽成（出处：预置剧本·产品评审）；(4) 8000（出处：现场·产品评审会）；(5) 4周排期（出处：预置剧本·排期表）\n关键决策及理由：(1) 只做开学季教材专区（出处：预置剧本·产品评审）；(2) 不做支付物流和多校区（出处：预置剧本·产品评审）；(3) 首版不抽成（出处：预置剧本·产品评审）；(4) 8000（出处：现场·产品评审会）；(5) 4周排期（出处：预置剧本·排期表）\n未决问题：(1) 定金预算按最终裁决口径写；(2) 种子库存 50 本书从哪来？\n下一步：(1) 3 天内交立项书初稿；(2) 把风险与对策写进第 3 章\n引用记忆：(1) mvp_scope；(2) out_of_scope；(3) revenue_model；(4) budget；(5) schedule\n不要重复做：不要重新讨论 MVP 范围；不要推翻已定的技术选型",
-            "id": "56708588-ecdf-4b1b-8e49-f1d129faccd2",
+            "id": "c6a0481e-cf0e-4164-b5df-a93bfd0c2caa",
             "fact_key": null,
             "domain": "handoff",
             "bucket": "handoff",
@@ -811,104 +812,104 @@
             "text": "【交接】pm → writer\n任务：根据产品决策撰写立项书，每条结论标注来源\n已确认事实：(1) 只做开学季教材专区（出处：预置剧本·产品评审）；(2) 不做支付物流和多校区（出处：预置剧本·产品评审）；(3) 首版不抽成（出处：预置剧本·产品评审）；(4) 8000（出处：现场·产品评审会）；(5) 4周排期（出处：预置剧本·排期表）\n关键决策及理由：(1) 只做开学季教材专区（出处：预置剧本·产品评审）；(2) 不做支付物流和多校区（出处：预置剧本·产品评审）；(3) 首版不抽成（出处：预置剧本·产品评审）；(4) 8000（出处：现场·产品评审会）；(5) 4周排期（出处：预置剧本·排期表）\n未决问题：(1) 定金预算按最终裁决口径写；(2) 种子库存 50 本书从哪来？\n下一步：(1) 3 天内交立项书初稿；(2) 把风险与对策写进第 3 章\n引用记忆：(1) mvp_scope；(2) out_of_scope；(3) revenue_model；(4) budget；(5) schedule\n不要重复做：不要重新讨论 MVP 范围；不要推翻已定的技术选型",
             "source": "交接包",
             "agent_id": "pm",
-            "written_at": "2026-12-25T04:24:55.752426+00:00",
+            "written_at": "2026-12-25T12:49:39.321620+00:00",
             "resolution": false,
             "preset": false,
             "origin": null,
-            "semantic": 0.6711
+            "semantic": 0.5288
           },
           {
             "display": "本校大二大三学生",
-            "id": "67426af5-b50a-4c7a-8a50-877b629b3c27",
+            "id": "68565f9d-daed-411d-b66c-139126e18099",
             "fact_key": "users",
             "domain": "core",
             "bucket": "core",
             "claim": "本校大二大三学生",
-            "text": "当前项目的目标用户为本校大二、大三学生。",
+            "text": "当前任务的目标用户为本校大二、大三学生。",
             "source": "预置剧本·访谈记录",
             "agent_id": "researcher",
-            "written_at": "2026-12-04T15:30:29.190000+00:00",
+            "written_at": "2026-12-05T12:43:59.155000+00:00",
             "resolution": false,
             "preset": true,
             "origin": "preset:demo-history-v1",
-            "semantic": 0.6078
+            "semantic": 0.5834
           },
           {
-            "display": "只做开学季教材专区",
-            "id": "804c4533-cc8c-445b-a538-a20d81c8193a",
-            "fact_key": "mvp_scope",
-            "domain": "core",
-            "bucket": "core",
-            "claim": "只做开学季教材专区",
-            "text": "2026年12月12日的对话中，用户确定了MVP范围为“开学季教材专区”，核心功能包括发布二手书、按书名或课程搜索、站内私信以及线下自提。该版本将采用预置剧本数据以支持上述流程。",
-            "source": "预置剧本·产品评审",
-            "agent_id": "pm",
-            "written_at": "2026-12-12T15:30:29.190000+00:00",
-            "resolution": false,
-            "preset": true,
-            "origin": "preset:demo-history-v1",
-            "semantic": 0.4258
-          },
-          {
-            "display": "小程序首期预算上限为8000元，资金来源于学生会创业基金，该金额包含开学季推广费用。产品评审会拍板决定推广必须做，并将预算定为8000元。",
-            "id": "3ea58ddc-e2e5-4dee-a6d4-1df319a8ca3b",
+            "display": "小程序首期的预算上限为8000元。",
+            "id": "2126310c-57ee-48f7-a0f8-5851ee1f1d45",
             "fact_key": "budget",
             "domain": "core",
             "bucket": "core",
             "claim": "8000",
-            "text": "小程序首期预算上限为8000元，资金来源于学生会创业基金，该金额包含开学季推广费用。产品评审会拍板决定推广必须做，并将预算定为8000元。",
+            "text": "小程序首期的预算上限为8000元。",
             "source": "现场·产品评审会",
             "agent_id": "pm",
-            "written_at": "2026-12-25T04:24:40.515663+00:00",
+            "written_at": "2026-12-25T12:49:27.561129+00:00",
             "resolution": true,
             "preset": false,
             "origin": null,
-            "semantic": 0.5875
+            "semantic": 0.5274
+          },
+          {
+            "display": "只做开学季教材专区",
+            "id": "c2adefa9-4956-49c2-af87-8c1654689a6e",
+            "fact_key": "mvp_scope",
+            "domain": "core",
+            "bucket": "core",
+            "claim": "只做开学季教材专区",
+            "text": "2026年12月13日的对话确定了MVP范围，仅包含“开学季教材专区”功能。该版本支持发布二手书、按书名或课程搜索、站内私信及线下自提，并预置了剧本数据。",
+            "source": "预置剧本·产品评审",
+            "agent_id": "pm",
+            "written_at": "2026-12-13T12:43:59.155000+00:00",
+            "resolution": false,
+            "preset": true,
+            "origin": "preset:demo-history-v1",
+            "semantic": 0.4466
           }
         ],
         "private_notes": [
           {
-            "display": "2026年12月19日，用户提供了预置剧本形式的立项书提纲草稿，包含背景与痛点、产品方案、风险与对策、预算与排期四个主要部分。",
-            "id": "94a2ba87-ba08-4b7d-9a01-773a1a2d4a6b",
+            "display": "2026年12月20日，用户提供了立项书提纲草稿（预置剧本），包含背景与痛点、产品方案、风险与对策、预算与排期四个部分。",
+            "id": "06738e5e-ed9c-4d73-9ee2-83b15e844efe",
             "fact_key": null,
             "domain": "private",
             "bucket": "private",
-            "claim": "2026年12月19日，用户提供了预置剧本形式的立项书提纲草稿，包含背景与痛点、产品方案、风险与对策、预算与排期四个主要部分。",
-            "text": "2026年12月19日，用户提供了预置剧本形式的立项书提纲草稿，包含背景与痛点、产品方案、风险与对策、预算与排期四个主要部分。",
+            "claim": "2026年12月20日，用户提供了立项书提纲草稿（预置剧本），包含背景与痛点、产品方案、风险与对策、预算与排期四个部分。",
+            "text": "2026年12月20日，用户提供了立项书提纲草稿（预置剧本），包含背景与痛点、产品方案、风险与对策、预算与排期四个部分。",
             "source": "私有草稿",
             "agent_id": "writer",
-            "written_at": "2026-12-19T15:30:29.190000+00:00",
+            "written_at": "2026-12-20T12:43:59.155000+00:00",
             "resolution": false,
             "preset": true,
             "origin": "preset:demo-history-v1",
-            "semantic": 0.6692
+            "semantic": 0.6751
           }
         ],
         "evidence": [
           {
             "fact_key": "users",
             "clause": "目标用户",
-            "score": 1.2036,
-            "semantic": 0.6078,
+            "score": 1.2012,
+            "semantic": 0.5834,
             "precision": 0.1429,
             "anchor": true,
             "agent_id": "researcher"
           },
           {
-            "fact_key": "mvp_scope",
-            "clause": "MVP",
-            "score": 1.0794,
-            "semantic": 0.5714,
-            "precision": 0.0222,
+            "fact_key": "budget",
+            "clause": "立项书里预算",
+            "score": 1.1152,
+            "semantic": 0.5274,
+            "precision": 0.0625,
             "anchor": true,
             "agent_id": "pm"
           },
           {
-            "fact_key": "budget",
-            "clause": "立项书里预算",
-            "score": 1.0751,
-            "semantic": 0.5875,
-            "precision": 0.0164,
+            "fact_key": "mvp_scope",
+            "clause": "MVP",
+            "score": 1.0903,
+            "semantic": 0.6498,
+            "precision": 0.0253,
             "anchor": true,
             "agent_id": "pm"
           }
@@ -991,14 +992,14 @@
             "claim": "3000",
             "source": "预置剧本·访谈记录",
             "agent_id": "researcher",
-            "at": "2026-12-25T04:24:40.496995+00:00",
+            "at": "2026-12-25T12:49:27.545619+00:00",
             "superseded": true
           },
           {
             "claim": "8000",
             "source": "现场·产品评审会",
             "agent_id": "pm",
-            "at": "2026-12-25T04:24:40.497018+00:00",
+            "at": "2026-12-25T12:49:27.545642+00:00",
             "superseded": false
           }
         ],
@@ -1009,16 +1010,17 @@
           "winner_source": "现场·产品评审会",
           "resolver": "pm",
           "reason": "产品评审会拍板：推广必须做，预算按 8000 元",
-          "at": "2026-12-25T04:24:40.515663+00:00",
+          "at": "2026-12-25T12:49:27.561129+00:00",
           "supersedes": "budget",
-          "resolution_task_id": "45ca41b3-2efe-4aed-883e-d7061feb667d"
+          "resolution_task_id": "c1e1dd19-8158-406d-9407-8477bcde5548",
+          "resolution_id": "a1833f545db343759ddf76f218ce4f17"
         }
       }
     },
     "archived": {},
     "facts": {
       "budget": {
-        "written_at": "2026-12-25T04:24:29.385615+00:00",
+        "written_at": "2026-12-25T12:49:27.561129+00:00",
         "agent_id": "pm",
         "claim": "8000",
         "source": "现场·产品评审会",
@@ -1026,7 +1028,7 @@
         "preset": true
       },
       "users": {
-        "written_at": "2026-12-04T15:30:29.190000+00:00",
+        "written_at": "2026-12-05T12:43:59.155000+00:00",
         "agent_id": "researcher",
         "claim": "本校大二大三学生",
         "source": "预置剧本·访谈记录",
@@ -1034,7 +1036,7 @@
         "preset": true
       },
       "pain_point": {
-        "written_at": "2026-12-05T15:30:29.190000+00:00",
+        "written_at": "2026-12-06T12:43:59.155000+00:00",
         "agent_id": "researcher",
         "claim": "新书贵且二手交易信息乱",
         "source": "预置剧本·访谈记录",
@@ -1042,7 +1044,7 @@
         "preset": true
       },
       "market_size": {
-        "written_at": "2026-12-06T15:30:29.190000+00:00",
+        "written_at": "2026-12-07T12:43:59.155000+00:00",
         "agent_id": "researcher",
         "claim": "校内年流通规模约20万元",
         "source": "预置剧本·估算",
@@ -1050,7 +1052,7 @@
         "preset": true
       },
       "competitor": {
-        "written_at": "2026-12-07T15:30:29.190000+00:00",
+        "written_at": "2026-12-08T12:43:59.155000+00:00",
         "agent_id": "researcher",
         "claim": "校内微信群与闲鱼",
         "source": "预置剧本·竞品分析",
@@ -1058,7 +1060,7 @@
         "preset": true
       },
       "constraint_school": {
-        "written_at": "2026-12-08T15:30:29.190000+00:00",
+        "written_at": "2026-12-09T12:43:59.155000+00:00",
         "agent_id": "researcher",
         "claim": "不得摆摊且只能用微信支付",
         "source": "预置剧本·校方规定",
@@ -1066,7 +1068,7 @@
         "preset": true
       },
       "research_sample": {
-        "written_at": "2026-12-09T15:30:29.190000+00:00",
+        "written_at": "2026-12-10T12:43:59.155000+00:00",
         "agent_id": "researcher",
         "claim": "演示用样本说明",
         "source": "预置剧本·方法说明",
@@ -1074,7 +1076,7 @@
         "preset": true
       },
       "mvp_scope": {
-        "written_at": "2026-12-12T15:30:29.190000+00:00",
+        "written_at": "2026-12-13T12:43:59.155000+00:00",
         "agent_id": "pm",
         "claim": "只做开学季教材专区",
         "source": "预置剧本·产品评审",
@@ -1082,7 +1084,7 @@
         "preset": true
       },
       "out_of_scope": {
-        "written_at": "2026-12-12T15:30:29.190000+00:00",
+        "written_at": "2026-12-13T12:43:59.155000+00:00",
         "agent_id": "pm",
         "claim": "不做支付物流和多校区",
         "source": "预置剧本·产品评审",
@@ -1090,7 +1092,7 @@
         "preset": true
       },
       "schedule": {
-        "written_at": "2026-12-14T04:22:33.484000+00:00",
+        "written_at": "2026-12-14T12:43:59.155000+00:00",
         "agent_id": "pm",
         "claim": "4周排期",
         "source": "预置剧本·排期表",
@@ -1098,7 +1100,7 @@
         "preset": true
       },
       "revenue_model": {
-        "written_at": "2026-12-14T15:30:29.190000+00:00",
+        "written_at": "2026-12-15T12:43:59.155000+00:00",
         "agent_id": "pm",
         "claim": "首版不抽成",
         "source": "预置剧本·产品评审",
@@ -1106,7 +1108,7 @@
         "preset": true
       },
       "platform": {
-        "written_at": "2026-12-15T15:30:29.190000+00:00",
+        "written_at": "2026-12-16T12:43:59.155000+00:00",
         "agent_id": "pm",
         "claim": "微信小程序加云开发",
         "source": "预置剧本·技术选型",
@@ -1114,7 +1116,7 @@
         "preset": true
       },
       "success_metrics": {
-        "written_at": "2026-12-16T15:30:29.190000+00:00",
+        "written_at": "2026-12-17T12:43:59.155000+00:00",
         "agent_id": "pm",
         "claim": "4周300用户200书目50单",
         "source": "预置剧本·目标设定",
@@ -1122,7 +1124,7 @@
         "preset": true
       },
       "positioning": {
-        "written_at": "2026-12-20T15:30:29.190000+00:00",
+        "written_at": "2026-12-21T12:43:59.155000+00:00",
         "agent_id": "writer",
         "claim": "只服务本校学生的教材循环平台",
         "source": "预置剧本·立项书草稿",
@@ -1130,7 +1132,7 @@
         "preset": true
       },
       "risks": {
-        "written_at": "2026-12-21T15:30:29.190000+00:00",
+        "written_at": "2026-12-22T12:43:59.155000+00:00",
         "agent_id": "writer",
         "claim": "开学季流量集中且书源不足",
         "source": "预置剧本·立项书草稿",
@@ -1138,7 +1140,7 @@
         "preset": true
       },
       "milestone": {
-        "written_at": "2026-12-22T15:30:29.190000+00:00",
+        "written_at": "2026-12-23T12:43:59.155000+00:00",
         "agent_id": "writer",
         "claim": "12月19日立项评审通过",
         "source": "预置剧本·立项评审",
@@ -1206,7 +1208,7 @@
         "claim": "本校大二大三学生",
         "source": "预置剧本·访谈记录",
         "agent_id": "researcher",
-        "written_at": "2026-12-04T15:30:29.190000+00:00",
+        "written_at": "2026-12-05T12:43:59.155000+00:00",
         "origin": "preset:demo-history-v1",
         "preset": true,
         "status": "active"
@@ -1216,7 +1218,7 @@
         "claim": "新书贵且二手交易信息乱",
         "source": "预置剧本·访谈记录",
         "agent_id": "researcher",
-        "written_at": "2026-12-05T15:30:29.190000+00:00",
+        "written_at": "2026-12-06T12:43:59.155000+00:00",
         "origin": "preset:demo-history-v1",
         "preset": true,
         "status": "active"
@@ -1226,7 +1228,7 @@
         "claim": "校内年流通规模约20万元",
         "source": "预置剧本·估算",
         "agent_id": "researcher",
-        "written_at": "2026-12-06T15:30:29.190000+00:00",
+        "written_at": "2026-12-07T12:43:59.155000+00:00",
         "origin": "preset:demo-history-v1",
         "preset": true,
         "status": "active"
@@ -1236,7 +1238,7 @@
         "claim": "校内微信群与闲鱼",
         "source": "预置剧本·竞品分析",
         "agent_id": "researcher",
-        "written_at": "2026-12-07T15:30:29.190000+00:00",
+        "written_at": "2026-12-08T12:43:59.155000+00:00",
         "origin": "preset:demo-history-v1",
         "preset": true,
         "status": "active"
@@ -1246,7 +1248,7 @@
         "claim": "不得摆摊且只能用微信支付",
         "source": "预置剧本·校方规定",
         "agent_id": "researcher",
-        "written_at": "2026-12-08T15:30:29.190000+00:00",
+        "written_at": "2026-12-09T12:43:59.155000+00:00",
         "origin": "preset:demo-history-v1",
         "preset": true,
         "status": "active"
@@ -1256,7 +1258,7 @@
         "claim": "演示用样本说明",
         "source": "预置剧本·方法说明",
         "agent_id": "researcher",
-        "written_at": "2026-12-09T15:30:29.190000+00:00",
+        "written_at": "2026-12-10T12:43:59.155000+00:00",
         "origin": "preset:demo-history-v1",
         "preset": true,
         "status": "active"
@@ -1266,7 +1268,7 @@
         "claim": "只做开学季教材专区",
         "source": "预置剧本·产品评审",
         "agent_id": "pm",
-        "written_at": "2026-12-12T15:30:29.190000+00:00",
+        "written_at": "2026-12-13T12:43:59.155000+00:00",
         "origin": "preset:demo-history-v1",
         "preset": true,
         "status": "active"
@@ -1276,7 +1278,7 @@
         "claim": "不做支付物流和多校区",
         "source": "预置剧本·产品评审",
         "agent_id": "pm",
-        "written_at": "2026-12-12T15:30:29.190000+00:00",
+        "written_at": "2026-12-13T12:43:59.155000+00:00",
         "origin": "preset:demo-history-v1",
         "preset": true,
         "status": "active"
@@ -1286,7 +1288,7 @@
         "claim": "4周排期",
         "source": "预置剧本·排期表",
         "agent_id": "pm",
-        "written_at": "2026-12-14T04:22:33.484000+00:00",
+        "written_at": "2026-12-14T12:43:59.155000+00:00",
         "origin": "preset:demo-history-v1",
         "preset": true,
         "status": "active"
@@ -1296,7 +1298,7 @@
         "claim": "首版不抽成",
         "source": "预置剧本·产品评审",
         "agent_id": "pm",
-        "written_at": "2026-12-14T15:30:29.190000+00:00",
+        "written_at": "2026-12-15T12:43:59.155000+00:00",
         "origin": "preset:demo-history-v1",
         "preset": true,
         "status": "active"
@@ -1306,7 +1308,7 @@
         "claim": "微信小程序加云开发",
         "source": "预置剧本·技术选型",
         "agent_id": "pm",
-        "written_at": "2026-12-15T15:30:29.190000+00:00",
+        "written_at": "2026-12-16T12:43:59.155000+00:00",
         "origin": "preset:demo-history-v1",
         "preset": true,
         "status": "active"
@@ -1316,7 +1318,7 @@
         "claim": "4周300用户200书目50单",
         "source": "预置剧本·目标设定",
         "agent_id": "pm",
-        "written_at": "2026-12-16T15:30:29.190000+00:00",
+        "written_at": "2026-12-17T12:43:59.155000+00:00",
         "origin": "preset:demo-history-v1",
         "preset": true,
         "status": "active"
@@ -1326,7 +1328,7 @@
         "claim": "只服务本校学生的教材循环平台",
         "source": "预置剧本·立项书草稿",
         "agent_id": "writer",
-        "written_at": "2026-12-20T15:30:29.190000+00:00",
+        "written_at": "2026-12-21T12:43:59.155000+00:00",
         "origin": "preset:demo-history-v1",
         "preset": true,
         "status": "active"
@@ -1336,7 +1338,7 @@
         "claim": "开学季流量集中且书源不足",
         "source": "预置剧本·立项书草稿",
         "agent_id": "writer",
-        "written_at": "2026-12-21T15:30:29.190000+00:00",
+        "written_at": "2026-12-22T12:43:59.155000+00:00",
         "origin": "preset:demo-history-v1",
         "preset": true,
         "status": "active"
@@ -1346,7 +1348,7 @@
         "claim": "12月19日立项评审通过",
         "source": "预置剧本·立项评审",
         "agent_id": "writer",
-        "written_at": "2026-12-22T15:30:29.190000+00:00",
+        "written_at": "2026-12-23T12:43:59.155000+00:00",
         "origin": "preset:demo-history-v1",
         "preset": true,
         "status": "active"
@@ -1356,7 +1358,7 @@
         "claim": "8000",
         "source": "现场·产品评审会",
         "agent_id": "pm",
-        "written_at": "2026-12-25T04:24:40.515663+00:00",
+        "written_at": "2026-12-25T12:49:27.561129+00:00",
         "origin": null,
         "preset": true,
         "status": "resolved",
@@ -1377,7 +1379,7 @@
           "pain_point"
         ],
         "preset": false,
-        "written_at": "2026-12-25T04:23:50.947717+00:00"
+        "written_at": "2026-12-25T12:48:34.069402+00:00"
       },
       {
         "from": "pm",
@@ -1391,7 +1393,7 @@
           "schedule"
         ],
         "preset": false,
-        "written_at": "2026-12-25T04:24:55.752426+00:00"
+        "written_at": "2026-12-25T12:49:39.321620+00:00"
       }
     ],
     "summary": {

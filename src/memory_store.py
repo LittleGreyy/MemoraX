@@ -75,13 +75,18 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .memorax_client import MemoraxClient
+from .memorax_client import MemoraxClient, load_dotenv
+
+# 先读 .env，再读下面的 T7_* 命名空间变量：否则写在 .env 里的 T7_SHARED_USER 不生效
+# （MemoraxClient.__init__ 里才 load_dotenv 就太晚了，本模块在 import 时就要定名字）
+load_dotenv()
 
 APP_ID = "t7-agent-memory"
 # 共享核心记忆的 user_id（干净命名空间，见文件头注释）；重灌演示数据时可换一个没用过的名字
-SHARED_USER = os.environ.get("T7_SHARED_USER", "t7-mem-v7-core")
+# v1–v7 已用尽（语义去重把同主题内容并进旧记录），当前默认 v8
+SHARED_USER = os.environ.get("T7_SHARED_USER", "t7-mem-v8-core")
 # 私有域 user_id 前缀：{PRIVATE_PREFIX}{agent}
-PRIVATE_PREFIX = os.environ.get("T7_PRIVATE_PREFIX", "t7-mem-v7-private-")
+PRIVATE_PREFIX = os.environ.get("T7_PRIVATE_PREFIX", "t7-mem-v8-private-")
 AGENTS = ("researcher", "pm", "writer")  # 调研 / 产品 / 写作
 
 # 账本默认放在仓库根目录（不随启动目录漂移；文件被 .gitignore 忽略，是运行时状态）

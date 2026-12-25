@@ -299,7 +299,7 @@ python scripts/eval_memory.py                   # 真服务对比评测（只读
 ```
 
 > 约定：`demo_chain.py --dry-run` 默认写 `web/trace.dryrun.json`（同名 `.js` 为 `web/trace.dryrun.js`），**不会覆盖 live 的 `web/trace.json` / `web/trace.js`**；要输出到别处加 `--out /tmp/trace_dry.json`（同名 `.js` 一起走）。
-> ⚠️ 现场重演冲突要**干净命名空间**：v7 里 budget 已裁决为 8000，重跑 s4 会 `detected=false`；换 `T7_SHARED_USER` / `T7_PRIVATE_PREFIX`（下一批用 v8，见 [docs/05](docs/05-一键演示命令.md) §2）。
+> ⚠️ 现场重演冲突要**干净命名空间**：v8 里 budget 已裁决为 8000，重跑 s4 会 `detected=false`；换 `T7_SHARED_USER` / `T7_PRIVATE_PREFIX`（下一批用 v8，见 [docs/05](docs/05-一键演示命令.md) §2）。
 
 ## 2 号编排层 & 3 号界面（已补齐）
 
@@ -388,13 +388,13 @@ memory = store.recall("pm", "预算")          # 一次拿回 core / handoff / p
 ### 真实服务实测约束与踩坑（答辩硬料）
 
 - **按 `user_id` 语义去重**（与 `app_id` 无关）：同一 user_id 语义相近的新写入会被合并进旧记录，槽位饱和后直接丢弃。
-  演示用干净命名空间 `t7-mem-v7-core` / `t7-mem-v7-private-{agent}`，可用 `T7_SHARED_USER` / `T7_PRIVATE_PREFIX` 覆盖重灌；
+  演示用干净命名空间 `t7-mem-v8-core` / `t7-mem-v8-private-{agent}`，可用 `T7_SHARED_USER` / `T7_PRIVATE_PREFIX` 覆盖重灌；
   已用尽 `t7-shared`、`t7-team-core`、`t7-mem-core`、`t7-mem-v2-core`、`v3`–`v6`（v5 把 `out_of_scope` 并进 handoff、v6 把 `success_metrics` 并进 `positioning`、v7 首次 `schedule` 被并掉后补写）。
 - **一次写入拆成多条 fact**：同一 `write_id` 会在检索里出现多次 → `read_handoff` 按 `write_id` 去重 + 同方向只留最新；`search_core` 按 `write_id` 去重。
 - **偶发静默丢弃写入**：返回 success 但查不到 → `_add_verified` 落库确认 + 最多 4 次重试，失败记 `unverified_writes`。
 - **语义检索对疑问词敏感**：整句「用户痛点是什么？」召回不到 `pain_point` → 拆子句、剥疑问词；再进一步改成**锚词优先 + 锚词补检**（`_anchor_facts` + `_select_core`），引文从 105 条收敛到 27 条且零噪声。
 - **语义分/正文波动**：同一子句两次检索 top1 可能不同；服务端会改写正文（排期「14 天」→ 按周表述）→ 选条靠锚词锁定，评测关键词按库内真实正文核验。
-- **服务端改写正文**（「14 天」→「14天」，甚至改成按周表述）→ 评测关键词两边去空白再比；`q-schedule` 的 live 关键词按 v7 库内正文用「4 周 / 上线」。
+- **服务端改写正文**（「14 天」→「14天」，甚至改成按周表述）→ 评测关键词两边去空白再比；`q-schedule` 的 live 关键词按 v8 库内正文用「4 周 / 上线」。
 - 完整 8 条见 [docs/06-真实服务踩坑记录.md](docs/06-真实服务踩坑记录.md)。
 
 ### 答辩交付物（docs/）

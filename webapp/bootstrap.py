@@ -113,6 +113,8 @@ def build_service(live=None, *, contract_path=None, ledger_path=None, snapshot_p
                           now=datetime.now(timezone.utc) - timedelta(days=1), log=lambda *_: None)
     svc = PresenterService(store, live=False, contract_path=contract_path or DEFAULT_CONTRACT,
                            state_path=snap, log_path=log)
-    svc.mode_note = note
+    # 离线分支必须明说「离线演示模式」：即使 .env 里有真 Key（测试 / 显式 live=False），
+    # 这一页跑的也是 FakeMemorax + 预置历史，不能只显示「Key 已填写」让人误以为连了真服务
+    svc.mode_note = "离线演示模式（FakeMemorax + 预置历史）：" + note
     return svc
 

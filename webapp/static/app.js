@@ -463,7 +463,7 @@
     ['researcher', 'pm', 'writer'].forEach(function (aid) {
       var list = byAgent[aid] || [];
       list.forEach(function (f, i) {
-        var live = !f.preset;
+        var live = !!f.live;
         var owner = (orbit.assigned && orbit.assigned[f.fact_key]) || f.agent_id;
         specs.push({
           type: 'fact', id: 'fact-' + f.fact_key, agent: f.agent_id, owner: owner, ring: 1, w: W_ORBIT,
@@ -1214,7 +1214,7 @@
         '<div>来源 <b>' + esc(f.source || '—') + '</b></div>' +
         '<div>写入 <b>' + fmtTime(f.written_at) + '</b></div>' +
         '<div>状态 <b>' + ({ active: '生效中', conflict: '冲突中', resolved: '已裁决' }[f.status] || f.status) + '</b></div>' +
-        '<div>出处 <b>' + (f.preset ? '预置历史 21 天' : '现场写入') + '</b></div></div>';
+        '<div>出处 <b>' + (f.live ? '现场写入' : '预置历史 21 天') + '</b></div></div>';
     } else if (n.type === 'claim') {
       var c = n.claim;
       var ev = (S.conflict_case && S.conflict_case.evidence && S.conflict_case.evidence[c.claim]) || [];
@@ -1371,7 +1371,7 @@
         var cls = f.status === 'resolved' ? 'moss' : '';
         return '<button class="chip ' + cls + '" type="button" data-fact="' + esc(f.fact_key) + '">' +
           '<span class="k">' + esc(f.fact_key) + '</span><span class="v">' + esc(short(f.claim, 16)) + '</span>' +
-          (f.preset ? '' : '<span class="badge ok">现场</span>') + '</button>';
+          (f.live ? '<span class="badge ok">现场</span>' : '') + '</button>';
       }).join('');
       // 冲突中的另一说法归到作者列
       var cf = facts.filter(function (f) { return f.fact_key === 'budget' && f.status === 'conflict'; })[0];

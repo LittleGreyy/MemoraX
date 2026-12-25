@@ -102,6 +102,10 @@ python webapp/server.py --live --port 8765
 - **一页纸说明卡** `card.html`：自带样式的独立 A4 页，随账本状态实时更新，打印自动切白底（黑洞版式不影响它）。
 - 旧版文件（星场版 `styles.css` / 星云版 `app.js`）已移除，git 历史可回溯。
 
+## 预置 / 现场口径（与 1 号 preset 语义对齐）
+
+1 号 `list_facts()` 的 `preset` 表示「**fact_key 的源头**是否预置历史」：预置 key（如 `budget`）被现场改写后仍为 `preset=True`（1 号 `test_preset_mark_survives_live_conflict_and_resolution` 专门保证这一点，答辩要如实区分来源）。呈现层需要区分「当前说法是不是本场现场写的」，因此 `webapp/service.py` 在 `facts` 每条上派生 `live` 字段（本场 `live_facts` 里出现过的 fact_key 即 `live=True`）；`summary.live_facts / preset_facts`、时间轴、写入统计都按 `live` 计，前端节点/徽标也用 `f.live`。
+
 ## 数据声明（红线）
 
 - 预置历史 16 条核心事实 + 2 份交接包 + 4 条私有草稿来自 `scripts/seed_history.py`，全部是**演示剧本数据**，不是真实调研 / 真实用户反馈；每条带 `origin=preset:demo-history-v1`，页面上标「预置」。

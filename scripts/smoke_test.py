@@ -7,9 +7,11 @@
     python scripts/smoke_test.py --dry-run   # 离线：假服务 + 临时账本，不烧配额、不连网（先跑这个）
     python scripts/smoke_test.py             # 真服务：需要 .env 里的 MEMORAX_API_KEY
 
-安全：真服务模式用独立 app_id=t7-agent-memory-smoke 和独立账本 conflict_ledger.smoke.json，
-     不会污染演示数据（演示数据 app_id=t7-agent-memory）。MemoraX 没有删除接口，
-     真服务跑完会留下一些 smoke_ 前缀的记忆，属于正常（量很小）。
+安全：真服务模式每次用独立 app_id=t7-agent-memory-smoke-<时间戳> 和独立账本
+     conflict_ledger.smoke.json（开跑前清空上次的本地账本），不会污染演示数据
+     （演示数据 app_id=t7-agent-memory）。每次 app_id 不同，所以重复跑不会和
+     上次冒烟留在 MemoraX 里的记忆互相干扰。MemoraX 没有删除接口，跑完会留下
+     几批 smoke_ 前缀的冒烟记忆，属于正常（量很小）。
 """
 
 import argparse
@@ -180,8 +182,13 @@ def run(store, cleanup=None):
         g.ok(meta.get("written_at") == iso_from_ms(ts), "metadata.written_at 是传入的绝对时间",
              meta.get("written_at", ""))
         g.ok(meta.get("origin") == "preset:smoke", "metadata.origin 声明了预置来源")
-        g.ok(hits[0].get("created_at", "").startswith("2026-12-01"),
-             "服务端记录的 created_at 也落在传入时间（说明时间戳生效）",
+        # 文档：请求级 timestamp 写入的是 event_created_at；created_at 是服务端入库时间，
+        # 不保证落在过去（真实服务上 created_at 通常是现在），所以这里查 event_created_at
+        g.ok(str(meta.get("event_created_at", "")).startswith("2026-12-01"),
+             "event_created_at 落在传入的事件时间（说明 timestamp 生效）",
+             str(meta.get("event_created_at", "")))
+        g.ok(hits[0].get("created_at") and not str(hits[0].get("created_at")).startswith("1970"),
+             "服务端 created_at 是合法入库时间（不要求等于事件时间）",
              hits[0].get("created_at", ""))
     g.ok(any(f["fact_key"] == "smoke_preset" and f["preset"] for f in store.list_facts()),
          "list_facts 标出 preset=True")
@@ -228,9 +235,21 @@ def main(argv=None):
         if not os.environ.get("MEMORAX_API_KEY") and not (ROOT / ".env").is_file():
             print("没找到 MEMORAX_API_KEY（.env 或环境变量）。先用 --dry-run 离线验证流程。")
             return 2
-        store = MemoryStore(ledger_path=str(SMOKE_LEDGER), app_id=SMOKE_APP_ID)
-        print(f"[真服务] app_id={SMOKE_APP_ID}，账本={SMOKE_LEDGER}")
-        print("注意：MemoraX 没有删除接口，跑完会留下 smoke_ 前缀的记忆（不影响演示数据）")
+        # 每次真跑都换一个新 app_id，并清掉上次的冒烟账本：
+        # MemoraX 没有删除接口，上次跑留在服务端的冒烟记忆还会被召回；旧账本也带着
+        # 上次的裁决/遗忘状态。不这样做的话第二次跑必有 5 项 FAIL（本地已验证过）。
+        run_id = time.strftime("%Y%m%d-%H%M%S")
+        app_id = f"{SMOKE_APP_ID}-{run_id}"
+        try:
+            os.remove(SMOKE_LEDGER)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:  # 比如文件被别的程序占着
+            print(f"旧冒烟账本删不掉（{exc}），请手动删除 {SMOKE_LEDGER} 后再跑，避免旧状态干扰")
+            return 3
+        store = MemoryStore(ledger_path=str(SMOKE_LEDGER), app_id=app_id)
+        print(f"[真服务] app_id={app_id}，账本={SMOKE_LEDGER}（每次换新 app_id、清空旧账本）")
+        print("注意：MemoraX 没有删除接口，每次会留下几批 smoke_ 前缀的记忆（不影响演示数据）")
         failed = run(store, cleanup=None)
 
     print("\n" + "=" * 60)

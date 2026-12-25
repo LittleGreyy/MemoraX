@@ -64,6 +64,8 @@ MemoraX 公开接口目前只有三个:
 - **写入是异步的**,必须等 `status: success` 再检索,否则现场会搜出空结果。
 - **检索过滤只支持** `agent_id`、`app_id`、`session_id`、`mem_type`、`created_at`。自定义字段要在检索返回后由应用层过滤。
 - **Add 没有 `mem_type` 参数**（按开发者文档 v0.1.0 核对过）：记忆分类是 MemoraX 自己抽的 `categories`，不是调用方写的。所以域隔离用 `user_id` + `metadata` 打标，检索时本地过滤。
+- **请求级 `timestamp` 只写 `event_created_at`**：文档说「合法时间会用于写入的 `event_created_at` 元数据」，`created_at` 是服务端记录创建时间，不保证等于事件时间。所以预置历史的排序、重建屏蔽一律读 `metadata.written_at`（本地写入时已记下），再退回 `event_created_at` / `created_at`；smoke 里验证的是 `event_created_at`。
+- **`metadata` 是扩展属性，文档没承诺原样回传**：协议层的域隔离、冲突检测依赖 `metadata`（`fact_key` / `domain` / `claim` / `to_agent`）。`smoke_test.py` 真服务模式会实测 metadata 是否原样返回；若真服务不回传，需要改成正文标记兜底（已记在待验证清单）。
 - **时间一律转绝对时间入库**,「上周」「昨天」入库即失真。
 
 ## 红线
@@ -83,7 +85,7 @@ src/
 ├── memory_store.py     记忆协议层：四个域 / 交接包 / 冲突账本 / 容量淘汰 / 预置声明（1 号）
 └── fake_memorax.py     离线假服务：按文档 v0.1.0 建模，只给测试和 --dry-run 用
 tests/
-├── test_memory_layer.py  离线测试：假服务按文档建模，不烧配额（29 个）
+├── test_memory_layer.py  离线测试：假服务按文档建模，不烧配额（70 个）
 └── test_presenter.py     呈现层后端测试：预置状态 / 步骤顺序 / 裁决 / 结果变化 / 重置（12 个）
 scripts/
 ├── seed_history.py     预置历史种子：调研→产品→写作 21 天 16 条事实 + 2 份交接 + 4 条私有（全为预置剧本数据）
@@ -101,7 +103,7 @@ webapp/                 3 号呈现层：记忆网络 + 冲突裁决 + 引用溯
 常用命令（都不需要 Key）：
 
 ```bash
-python -m unittest tests.test_memory_layer -v   # 记忆层单元测试（29 个）
+python -m unittest tests.test_memory_layer -v   # 记忆层单元测试（70 个）
 python -m unittest tests.test_presenter -v      # 呈现层后端测试（12 个）
 python scripts/smoke_test.py --dry-run          # 全链路冒烟，假服务 + 临时账本
 python scripts/seed_history.py --list           # 看预置历史清单（不写）
@@ -120,12 +122,14 @@ python webapp/server.py --offline --port 8765   # 3 号呈现层：离线演示�
 拿到 Key、在 `.env` 填好 `MEMORAX_API_KEY` 之后：
 
 ```bash
-python scripts/smoke_test.py                    # 真服务冒烟：独立 app_id=t7-agent-memory-smoke，不碰演示数据
+python scripts/smoke_test.py                    # 真服务冒烟：每次换新 app_id=t7-agent-memory-smoke-<时间>，不碰演示数据，可反复跑
 python scripts/seed_history.py                  # 真写预置历史（幂等可续跑，写一条记一条）
 ```
 
 账本 `conflict_ledger.json` 默认在仓库根目录（已 gitignore，是运行时状态）；冒烟脚本用独立的
-`conflict_ledger.smoke.json`，和演示数据分开。
+`conflict_ledger.smoke.json`（每次真跑前自动清空），和演示数据分开。
+账本是原子写（先写同目录临时文件再替换），写到一半崩溃不会把账本截断；万一账本文件读坏了
+（比如被手改坏），启动时会另存一份 `.broken-<时间戳>` 备份并以空账本继续跑，不会让演示直接崩。
 
 1 号已经把地基搭好。2 号、3 号不要直接碰 HTTP,统一调 `MemoryStore`:
 
@@ -142,16 +146,23 @@ memory = store.recall("pm", "预算")          # 一次拿回 core / handoff / p
 
 地基函数清单见 `src/memory_store.py` 顶部注释。补充几条 2 号、3 号会用到的：
 
-- `store.write_core(..., fact_key=, claim=)` — 带 `fact_key` 时**自动**查同 key 的不同说法并登记进账本；有冲突时 `store.last_conflict` 就是账本条目（`None` 表示没有）。灌数据不想多一次检索可传 `check_conflict=False`
+- `store.write_core(..., fact_key=, claim=)` — 带 `fact_key` 时**自动**查同 key 的不同说法并登记进账本；有冲突时 `store.last_conflict` 就是账本条目（`None` 表示没有）。灌数据不想多一次检索可传 `check_conflict=False`（只是跳过语义检索；账本里已挂着这条事实的冲突/裁决时，新说法仍会照常登记或重开冲突，不会绕过账本）
 - `store.detect_conflict(fact_key, claim)` — 只查不登记，返回旧说法列表
-- `store.record_conflict(fact_key=, claim=, source=, agent_id=)` — 手动登记一条说法（同一说法去重）
-- `store.resolve_conflict(fact_key=, winner_index=, resolver=, reason=, session_id=)` — 裁决定胜负，把结果写成一条带 `supersedes` 的新记忆；裁决后如果又出现**不同**说法会重开一轮冲突（上一轮归档到 `history`），如果又出现**相同**说法不算冲突、照常可见
-- `store.forget(fact_key)` / `store.enforce_capacity(max_facts=)` — 软删除 / 超容量淘汰最旧（按 fact_key 计，上限 30）
+- `store.record_conflict(fact_key=, claim=, source=, agent_id=)` — 手动登记一条说法（同一说法去重；`fact_key` / `claim` 为空会 `ValueError`；若这条事实已在本地索引里，会把库里那条当前说法一并记成第一方）
+- `store.resolve_conflict(fact_key=, winner_index=, resolver=, reason=, session_id=)` — 裁决定胜负，把结果写成一条带 `supersedes` 的新记忆；裁决后如果又出现**不同**说法会重开一轮冲突（上一轮归档到 `history`），如果又出现**相同**说法不算冲突、照常可见。**重复裁决同一胜者按幂等返回（不会多写记录）；想改判必须先写入或登记不同说法重开冲突**，不能直接覆盖上一轮裁决。`resolver` / `reason` 为空会 `ValueError`；裁决后 `facts` 索引里的 claim/agent/source 会同步成胜者口径
+- `store.forget(fact_key)` / `store.enforce_capacity(max_facts=)` — 软删除 / 超容量淘汰最旧（按 fact_key 计，上限 30）；`enforce_capacity` 批量淘汰只落盘一次
 - `store.list_facts()` — 可见事实列表（每条带 `status`: active / conflict / resolved，`preset` 标记预置，`claims` 冲突两边说法）
-- `store.ledger_snapshot()` — 账本只读快照 + `summary`（事实数、未决/已裁决冲突数、已遗忘数、容量、预置条数）
-- `store.can_read(agent_id, hit)` — 读权限校验（核心所有人可读，私有仅本人，交接包仅接手方）
+- `store.ledger_snapshot()` — 账本只读快照 + `summary`（事实数、未决/已裁决冲突数、已遗忘数、容量、预置条数）；已遗忘的事实不计入冲突统计，和 `list_facts` 口径一致
+- `store.can_read(agent_id, hit)` — 读权限校验（核心所有人可读，私有仅本人，交接包仅接手方）；传非 dict 返回 `False`
 - `store.mark_seeded(seed_name, item)` / `store.is_seeded(item)` — 预置历史声明，答辩对账用
 - `store.recall(agent_id, query)` — 2 号首选：一次返回 `{"core": [...], "handoff": [...], "private": [...]}`
+
+几条输入约定（写错会直接 `ValueError`，不会悄悄写入脏数据）：
+
+- `fact_key` 统一按字符串存（传数字也会转成 `"123"`，否则 JSON 落盘重载后键会变字符串、账本对不上）；`fact_key` 为空串或纯空白等于没传。
+- 私有域（`write_private` / `search_private`）的 `agent_id` 不能为空（否则会拼出 `t7-private-None` 这种脏命名空间）。
+- `timestamp_ms` 只接受 13 位毫秒整数或 `-1`（`-1` 表示当前时间，字符串 `"-1"` 也认）；`content` 不能是空白。
+- 账本里被手改坏的结构（字段类型错、`resolved` 不是 dict、`claims` 混进非 dict、旧格式 `archived` 是字符串）加载时统一归一化，不会让演示中途崩。
 
 ### 预置历史数据（答辩必须声明）
 

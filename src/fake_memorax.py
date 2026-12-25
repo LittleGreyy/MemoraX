@@ -30,13 +30,20 @@ class FakeMemorax:
                 timestamp_ms == -1 or 10**12 <= timestamp_ms < 10**13), \
                 f"timestamp_ms 不合法: {timestamp_ms}"
         self.n += 1
-        created_at = iso_from_ms(timestamp_ms) if timestamp_ms and timestamp_ms > 0 else abs_time()
+        # 文档：请求级 timestamp 写入的是 event_created_at 元数据；created_at 是服务端
+        # 记录创建时间（当前时间）。预置历史按事件时间排序，所以协议层读 written_at /
+        # event_created_at，不能假设 created_at 会落在过去。
+        now = abs_time()
+        event_at = iso_from_ms(timestamp_ms) if timestamp_ms and timestamp_ms > 0 else now
+        meta = copy.deepcopy(metadata or {})
+        if timestamp_ms is not None and timestamp_ms > 0:
+            meta.setdefault("event_created_at", event_at)
         self.mems.append({
             "id": f"m{self.n}", "user_id": user_id, "memory": content,
             "agent_id": agent_id, "app_id": app_id, "session_id": session_id,
             "content_type": "dialogue", "categories": [],
-            "metadata": copy.deepcopy(metadata or {}), "created_at": created_at,
-            "updated_at": created_at, "timestamp_ms": timestamp_ms,
+            "metadata": meta, "created_at": now,
+            "updated_at": now, "timestamp_ms": timestamp_ms,
         })
         self.calls.append(("add", user_id))
         return f"task-{self.n}"

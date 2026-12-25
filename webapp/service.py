@@ -131,6 +131,12 @@ class PresenterService:
         store = self.store
         snap = store.ledger_snapshot()
         facts = copy.deepcopy(store.list_facts())
+        # 1 号 preset 的语义是「fact_key 的源头是否预置」：预置 key 被现场改写后仍为 True。
+        # 呈现层需要区分「这条事实的当前说法是不是本场现场写的」，所以派生 live 字段：
+        # 本场 live_facts 里出现过的 fact_key（冲突 / 裁决 / 结果变化写入）即 live。
+        live_keys = set(x.get("fact_key") for x in self._live_state.get("live_facts", []))
+        for f in facts:
+            f["live"] = f.get("fact_key") in live_keys
         agent_ids = self._all_agent_ids()
 
         # 私有计数：每个 Agent 只给自己看，这里只给数量不给内容
@@ -200,8 +206,8 @@ class PresenterService:
 
         summary = dict(snap.get("summary") or {})
         summary.update({
-            "live_facts": sum(1 for f in facts if not f.get("preset")),
-            "preset_facts": sum(1 for f in facts if f.get("preset")),
+            "live_facts": sum(1 for f in facts if f.get("live")),
+            "preset_facts": sum(1 for f in facts if not f.get("live")),
             "live_handoffs": sum(1 for h in handoffs if not h.get("preset")),
             "preset_handoffs": sum(1 for h in handoffs if h.get("preset")),
             "live_private": sum(1 for a in private.values() for i in a["items"] if not i["preset"]),
@@ -271,7 +277,7 @@ class PresenterService:
             items.append({
                 "at": f.get("written_at") or "", "kind": "fact", "agent_id": f.get("agent_id"),
                 "fact_key": f.get("fact_key"), "label": f.get("claim") or "",
-                "preset": bool(f.get("preset")), "status": f.get("status"),
+                "preset": not bool(f.get("live")), "status": f.get("status"),
             })
         for h in handoffs:
             items.append({
@@ -390,10 +396,10 @@ class PresenterService:
                         else:
                             written_live += 1
                 elif f.get("agent_id") == aid:
-                    if f.get("preset"):
-                        written_preset += 1
-                    else:
+                    if f.get("live"):
                         written_live += 1
+                    else:
+                        written_preset += 1
             out[aid] = {
                 "written_facts": written_preset + written_live,
                 "written_preset": written_preset,

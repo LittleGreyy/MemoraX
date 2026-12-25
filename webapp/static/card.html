@@ -143,8 +143,8 @@
       <table>
         <thead><tr><th style="width:76px">域</th><th>存什么</th><th style="width:96px">谁能读</th></tr></thead>
         <tbody>
-          <tr><td><b>共享核心记忆</b></td><td>项目事实、决策、约束、未决问题（<span class="mono">user_id=t7-shared</span>）</td><td>所有 Agent</td></tr>
-          <tr><td><b>私有专项记忆</b></td><td>各自的过程草稿、原始材料（<span class="mono">user_id=t7-private-{agent}</span>）</td><td>仅自己</td></tr>
+          <tr><td><b>共享核心记忆</b></td><td>项目事实、决策、约束、未决问题（<span class="mono">user_id=t7-mem-v7-core</span>，可用 T7_SHARED_USER 覆盖）</td><td>所有 Agent</td></tr>
+          <tr><td><b>私有专项记忆</b></td><td>各自的过程草稿、原始材料（<span class="mono">user_id=t7-mem-v7-private-{agent}</span>，可用 T7_PRIVATE_PREFIX 覆盖）</td><td>仅自己</td></tr>
           <tr><td><b>交接包</b></td><td>压缩后的结构化摘要（3–5 条核心记忆 + 7 个固定字段）</td><td>仅接手方</td></tr>
           <tr><td><b>冲突账本</b></td><td>同一事实的两种说法、证据、裁决结果（<span class="mono">conflict_ledger.json</span>）</td><td>裁决者 / 呈现层</td></tr>
         </tbody>

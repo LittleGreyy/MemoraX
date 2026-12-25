@@ -165,9 +165,14 @@ class PresenterService:
         handoffs = []
         live_handoffs = self._live_state.get("handoffs", [])
         for h in live_handoffs:
-            hits = store.read_handoff(h["to"], top_k=5)
-            # read_handoff 已按 written_at 倒序；现场交接包是最新写入的，取第一条匹配 from 的即可
-            picked = next((hit for hit in hits if self._handoff_from(hit) == h["from"]), None)
+            # 取全部版本（不按方向只留最新），否则同方向的预置交接包会被现场包盖掉
+            hits = store.read_handoff(h["to"], top_k=5, latest_per_direction=False)
+            # read_handoff 已按 written_at 倒序；现场交接包是最新写入的，取第一条匹配 from 且非预置的即可
+            picked = next((hit for hit in hits
+                           if self._handoff_from(hit) == h["from"]
+                           and store._metadata(hit).get("origin") != PRESET_ORIGIN), None)
+            if picked is None:
+                picked = next((hit for hit in hits if self._handoff_from(hit) == h["from"]), None)
             if picked is None and hits:
                 picked = hits[0]
             handoffs.append({
@@ -181,14 +186,19 @@ class PresenterService:
             })
         # 预置交接包（seed_history 的 2 份）
         for item in self._preset_handoff_index():
-            hits = store.read_handoff(item["to_agent"], top_k=5)
-            picked = None
-            for hit in hits:
-                if item["from_agent"] in str(hit.get("memory", "")) and item["to_agent"] in str(hit.get("memory", "")):
-                    meta = store._metadata(hit)
-                    if meta.get("origin") == PRESET_ORIGIN or meta.get("from_agent") == item["from_agent"]:
-                        picked = hit
-                        break
+            hits = store.read_handoff(item["to_agent"], top_k=10, latest_per_direction=False)
+            # 预置包只认 metadata.origin == PRESET_ORIGIN；同方向的现场交接包 from_agent 相同，
+            # 不能按 from_agent 认（否则会把现场包误当预置包，预置原文丢失）
+            picked = next((hit for hit in hits
+                           if store._metadata(hit).get("origin") == PRESET_ORIGIN), None)
+            if picked is None:
+                # 兼容 origin 丢失的旧数据：退回正文首行同时包含 from / to 的交接包
+                # （只看首行「【交接】from → to」，避免正文里恰好出现两个名字的现场包被误认）
+                def _first_line(hit):
+                    return str(hit.get("memory", "")).splitlines()[0] if hit.get("memory") else ""
+                picked = next((hit for hit in hits
+                               if item["from_agent"] in _first_line(hit)
+                               and item["to_agent"] in _first_line(hit)), None)
             if picked is None:
                 continue
             meta = store._metadata(picked)

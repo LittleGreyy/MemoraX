@@ -1,0 +1,767 @@
+{
+  "summary": {
+    "mode": "live",
+    "engine": "offline",
+    "app_id": "t7-agent-memory",
+    "questions": 15,
+    "with_memory": {
+      "citation_rate_pct": 100.0,
+      "traceable_rate_pct": 100.0,
+      "fact_hit_rate_pct": 100.0,
+      "all_keywords_hit_pct": 100.0,
+      "bracket_citation_rate_pct": 100.0,
+      "total_citations": 27,
+      "traceable_citations": 27
+    },
+    "without_memory": {
+      "citation_rate_pct": 0.0,
+      "traceable_rate_pct": 0.0,
+      "fact_hit_rate_pct": 0.0,
+      "all_keywords_hit_pct": 0.0,
+      "bracket_citation_rate_pct": 0.0,
+      "total_citations": 0,
+      "traceable_citations": 0
+    }
+  },
+  "rows": [
+    {
+      "id": "q-users",
+      "agent": "researcher",
+      "question": "目标用户是谁？",
+      "expect_keys": [
+        "users"
+      ],
+      "expect_keywords": [
+        "大二",
+        "大三"
+      ],
+      "with_memory": {
+        "answer_head": "【调研 Agent】没有收到交接包，直接基于共享核心记忆回答。\n结论（方括号是记忆编号，可回溯出处）：\n1. 本校大二大三学生 —— 出处：预置剧本·访谈记录，记录者：researcher [users]\n（另：我的私有草稿域里有 2 条相",
+        "engine": "offline",
+        "recalled_count": {
+          "core": 1,
+          "handoff": 0,
+          "private": 2
+        },
+        "citations_count": 1,
+        "traceable_citations": 1,
+        "cited_keys": [
+          "users"
+        ],
+        "expect_keys_hit": [
+          "users"
+        ],
+        "keywords_hit": [
+          "大二",
+          "大三"
+        ],
+        "keywords_total": 2,
+        "fact_hit_rate": 1.0,
+        "all_keywords_hit": true,
+        "has_bracket_citation": true
+      },
+      "without_memory": {
+        "answer_head": "【调研 Agent·无记忆对照】我没有可用的项目记忆：不知道目标用户、预算、既往结论和未决问题，也无法追溯任何出处。只能给通用建议：先做用户调研、再定 MVP、控制成本。针对「目标用户是谁？」我无法给出有依据的具体数字。",
+        "recalled_count": {
+          "core": 0,
+          "handoff": 0,
+          "private": 0
+        },
+        "citations_count": 0,
+        "keywords_hit": [],
+        "fact_hit_rate": 0.0,
+        "all_keywords_hit": false
+      }
+    },
+    {
+      "id": "q-pain",
+      "agent": "researcher",
+      "question": "用户痛点是什么？",
+      "expect_keys": [
+        "pain_point"
+      ],
+      "expect_keywords": [
+        "新书贵",
+        "微信群"
+      ],
+      "with_memory": {
+        "answer_head": "【调研 Agent】没有收到交接包，直接基于共享核心记忆回答。\n结论（方括号是记忆编号，可回溯出处）：\n1. 新书贵且二手交易信息乱 —— 出处：预置剧本·访谈记录，记录者：researcher [pain_point]\n（另：我的私有草稿",
+        "engine": "offline",
+        "recalled_count": {
+          "core": 1,
+          "handoff": 0,
+          "private": 2
+        },
+        "citations_count": 1,
+        "traceable_citations": 1,
+        "cited_keys": [
+          "pain_point"
+        ],
+        "expect_keys_hit": [
+          "pain_point"
+        ],
+        "keywords_hit": [
+          "新书贵",
+          "微信群"
+        ],
+        "keywords_total": 2,
+        "fact_hit_rate": 1.0,
+        "all_keywords_hit": true,
+        "has_bracket_citation": true
+      },
+      "without_memory": {
+        "answer_head": "【调研 Agent·无记忆对照】我没有可用的项目记忆：不知道目标用户、预算、既往结论和未决问题，也无法追溯任何出处。只能给通用建议：先做用户调研、再定 MVP、控制成本。针对「用户痛点是什么？」我无法给出有依据的具体数字。",
+        "recalled_count": {
+          "core": 0,
+          "handoff": 0,
+          "private": 0
+        },
+        "citations_count": 0,
+        "keywords_hit": [],
+        "fact_hit_rate": 0.0,
+        "all_keywords_hit": false
+      }
+    },
+    {
+      "id": "q-market",
+      "agent": "researcher",
+      "question": "校内二手教材市场有多大？",
+      "expect_keys": [
+        "market_size"
+      ],
+      "expect_keywords": [
+        "20万"
+      ],
+      "with_memory": {
+        "answer_head": "【调研 Agent】没有收到交接包，直接基于共享核心记忆回答。\n结论（方括号是记忆编号，可回溯出处）：\n1. 校内年流通规模约20万元 —— 出处：预置剧本·估算，记录者：researcher [market_size]\n（另：我的私有草稿",
+        "engine": "offline",
+        "recalled_count": {
+          "core": 1,
+          "handoff": 0,
+          "private": 2
+        },
+        "citations_count": 1,
+        "traceable_citations": 1,
+        "cited_keys": [
+          "market_size"
+        ],
+        "expect_keys_hit": [
+          "market_size"
+        ],
+        "keywords_hit": [
+          "20万"
+        ],
+        "keywords_total": 1,
+        "fact_hit_rate": 1.0,
+        "all_keywords_hit": true,
+        "has_bracket_citation": true
+      },
+      "without_memory": {
+        "answer_head": "【调研 Agent·无记忆对照】我没有可用的项目记忆：不知道目标用户、预算、既往结论和未决问题，也无法追溯任何出处。只能给通用建议：先做用户调研、再定 MVP、控制成本。针对「校内二手教材市场有多大？」我无法给出有依据的具体数字。",
+        "recalled_count": {
+          "core": 0,
+          "handoff": 0,
+          "private": 0
+        },
+        "citations_count": 0,
+        "keywords_hit": [],
+        "fact_hit_rate": 0.0,
+        "all_keywords_hit": false
+      }
+    },
+    {
+      "id": "q-competitor",
+      "agent": "researcher",
+      "question": "竞品有哪些？",
+      "expect_keys": [
+        "competitor"
+      ],
+      "expect_keywords": [
+        "闲鱼",
+        "微信群"
+      ],
+      "with_memory": {
+        "answer_head": "【调研 Agent】没有收到交接包，直接基于共享核心记忆回答。\n结论（方括号是记忆编号，可回溯出处）：\n1. 校内微信群与闲鱼 —— 出处：预置剧本·竞品分析，记录者：researcher [competitor]\n（另：我的私有草稿域里有",
+        "engine": "offline",
+        "recalled_count": {
+          "core": 1,
+          "handoff": 0,
+          "private": 2
+        },
+        "citations_count": 1,
+        "traceable_citations": 1,
+        "cited_keys": [
+          "competitor"
+        ],
+        "expect_keys_hit": [
+          "competitor"
+        ],
+        "keywords_hit": [
+          "闲鱼",
+          "微信群"
+        ],
+        "keywords_total": 2,
+        "fact_hit_rate": 1.0,
+        "all_keywords_hit": true,
+        "has_bracket_citation": true
+      },
+      "without_memory": {
+        "answer_head": "【调研 Agent·无记忆对照】我没有可用的项目记忆：不知道目标用户、预算、既往结论和未决问题，也无法追溯任何出处。只能给通用建议：先做用户调研、再定 MVP、控制成本。针对「竞品有哪些？」我无法给出有依据的具体数字。",
+        "recalled_count": {
+          "core": 0,
+          "handoff": 0,
+          "private": 0
+        },
+        "citations_count": 0,
+        "keywords_hit": [],
+        "fact_hit_rate": 0.0,
+        "all_keywords_hit": false
+      }
+    },
+    {
+      "id": "q-constraint",
+      "agent": "researcher",
+      "question": "校方有什么约束？",
+      "expect_keys": [
+        "constraint_school"
+      ],
+      "expect_keywords": [
+        "摆摊",
+        "微信支付"
+      ],
+      "with_memory": {
+        "answer_head": "【调研 Agent】没有收到交接包，直接基于共享核心记忆回答。\n结论（方括号是记忆编号，可回溯出处）：\n1. 不得摆摊且只能用微信支付 —— 出处：预置剧本·校方规定，记录者：researcher [constraint_school]\n（",
+        "engine": "offline",
+        "recalled_count": {
+          "core": 1,
+          "handoff": 0,
+          "private": 2
+        },
+        "citations_count": 1,
+        "traceable_citations": 1,
+        "cited_keys": [
+          "constraint_school"
+        ],
+        "expect_keys_hit": [
+          "constraint_school"
+        ],
+        "keywords_hit": [
+          "摆摊",
+          "微信支付"
+        ],
+        "keywords_total": 2,
+        "fact_hit_rate": 1.0,
+        "all_keywords_hit": true,
+        "has_bracket_citation": true
+      },
+      "without_memory": {
+        "answer_head": "【调研 Agent·无记忆对照】我没有可用的项目记忆：不知道目标用户、预算、既往结论和未决问题，也无法追溯任何出处。只能给通用建议：先做用户调研、再定 MVP、控制成本。针对「校方有什么约束？」我无法给出有依据的具体数字。",
+        "recalled_count": {
+          "core": 0,
+          "handoff": 0,
+          "private": 0
+        },
+        "citations_count": 0,
+        "keywords_hit": [],
+        "fact_hit_rate": 0.0,
+        "all_keywords_hit": false
+      }
+    },
+    {
+      "id": "q-mvp",
+      "agent": "pm",
+      "question": "MVP 范围做什么？",
+      "expect_keys": [
+        "mvp_scope"
+      ],
+      "expect_keywords": [
+        "开学季教材专区"
+      ],
+      "with_memory": {
+        "answer_head": "【产品 Agent】我接手了 researcher 的交接包：已确认事实——3000（出处：预置剧本·访谈记录）；校内微信群与闲鱼（出处：预置剧本·竞品分析）；演示用样本说明（出处：预置剧本·方法说明）；本校大二大三学生（出处：预置剧本·访",
+        "engine": "offline",
+        "recalled_count": {
+          "core": 1,
+          "handoff": 1,
+          "private": 1
+        },
+        "citations_count": 2,
+        "traceable_citations": 2,
+        "cited_keys": [
+          "mvp_scope"
+        ],
+        "expect_keys_hit": [
+          "mvp_scope"
+        ],
+        "keywords_hit": [
+          "开学季教材专区"
+        ],
+        "keywords_total": 1,
+        "fact_hit_rate": 1.0,
+        "all_keywords_hit": true,
+        "has_bracket_citation": true
+      },
+      "without_memory": {
+        "answer_head": "【产品 Agent·无记忆对照】我没有可用的项目记忆：不知道目标用户、预算、既往结论和未决问题，也无法追溯任何出处。只能给通用建议：先做用户调研、再定 MVP、控制成本。针对「MVP 范围做什么？」我无法给出有依据的具体数字。",
+        "recalled_count": {
+          "core": 0,
+          "handoff": 0,
+          "private": 0
+        },
+        "citations_count": 0,
+        "keywords_hit": [],
+        "fact_hit_rate": 0.0,
+        "all_keywords_hit": false
+      }
+    },
+    {
+      "id": "q-out",
+      "agent": "pm",
+      "question": "首版不做什么？",
+      "expect_keys": [
+        "out_of_scope"
+      ],
+      "expect_keywords": [
+        "支付",
+        "物流",
+        "多校区"
+      ],
+      "with_memory": {
+        "answer_head": "【产品 Agent】我接手了 researcher 的交接包：已确认事实——3000（出处：预置剧本·访谈记录）；校内微信群与闲鱼（出处：预置剧本·竞品分析）；演示用样本说明（出处：预置剧本·方法说明）；本校大二大三学生（出处：预置剧本·访",
+        "engine": "offline",
+        "recalled_count": {
+          "core": 1,
+          "handoff": 1,
+          "private": 1
+        },
+        "citations_count": 2,
+        "traceable_citations": 2,
+        "cited_keys": [
+          "out_of_scope"
+        ],
+        "expect_keys_hit": [
+          "out_of_scope"
+        ],
+        "keywords_hit": [
+          "支付",
+          "物流",
+          "多校区"
+        ],
+        "keywords_total": 3,
+        "fact_hit_rate": 1.0,
+        "all_keywords_hit": true,
+        "has_bracket_citation": true
+      },
+      "without_memory": {
+        "answer_head": "【产品 Agent·无记忆对照】我没有可用的项目记忆：不知道目标用户、预算、既往结论和未决问题，也无法追溯任何出处。只能给通用建议：先做用户调研、再定 MVP、控制成本。针对「首版不做什么？」我无法给出有依据的具体数字。",
+        "recalled_count": {
+          "core": 0,
+          "handoff": 0,
+          "private": 0
+        },
+        "citations_count": 0,
+        "keywords_hit": [],
+        "fact_hit_rate": 0.0,
+        "all_keywords_hit": false
+      }
+    },
+    {
+      "id": "q-schedule",
+      "agent": "pm",
+      "question": "排期多久？",
+      "expect_keys": [
+        "schedule"
+      ],
+      "expect_keywords": [
+        "4 周",
+        "上线"
+      ],
+      "with_memory": {
+        "answer_head": "【产品 Agent】我接手了 researcher 的交接包：已确认事实——3000（出处：预置剧本·访谈记录）；校内微信群与闲鱼（出处：预置剧本·竞品分析）；演示用样本说明（出处：预置剧本·方法说明）；本校大二大三学生（出处：预置剧本·访",
+        "engine": "offline",
+        "recalled_count": {
+          "core": 1,
+          "handoff": 1,
+          "private": 1
+        },
+        "citations_count": 2,
+        "traceable_citations": 2,
+        "cited_keys": [
+          "schedule"
+        ],
+        "expect_keys_hit": [
+          "schedule"
+        ],
+        "keywords_hit": [
+          "4 周",
+          "上线"
+        ],
+        "keywords_total": 2,
+        "fact_hit_rate": 1.0,
+        "all_keywords_hit": true,
+        "has_bracket_citation": true
+      },
+      "without_memory": {
+        "answer_head": "【产品 Agent·无记忆对照】我没有可用的项目记忆：不知道目标用户、预算、既往结论和未决问题，也无法追溯任何出处。只能给通用建议：先做用户调研、再定 MVP、控制成本。针对「排期多久？」我无法给出有依据的具体数字。",
+        "recalled_count": {
+          "core": 0,
+          "handoff": 0,
+          "private": 0
+        },
+        "citations_count": 0,
+        "keywords_hit": [],
+        "fact_hit_rate": 0.0,
+        "all_keywords_hit": false
+      }
+    },
+    {
+      "id": "q-revenue",
+      "agent": "pm",
+      "question": "盈利模式是什么？",
+      "expect_keys": [
+        "revenue_model"
+      ],
+      "expect_keywords": [
+        "不抽成"
+      ],
+      "with_memory": {
+        "answer_head": "【产品 Agent】我接手了 researcher 的交接包：已确认事实——3000（出处：预置剧本·访谈记录）；校内微信群与闲鱼（出处：预置剧本·竞品分析）；演示用样本说明（出处：预置剧本·方法说明）；本校大二大三学生（出处：预置剧本·访",
+        "engine": "offline",
+        "recalled_count": {
+          "core": 1,
+          "handoff": 1,
+          "private": 1
+        },
+        "citations_count": 2,
+        "traceable_citations": 2,
+        "cited_keys": [
+          "revenue_model"
+        ],
+        "expect_keys_hit": [
+          "revenue_model"
+        ],
+        "keywords_hit": [
+          "不抽成"
+        ],
+        "keywords_total": 1,
+        "fact_hit_rate": 1.0,
+        "all_keywords_hit": true,
+        "has_bracket_citation": true
+      },
+      "without_memory": {
+        "answer_head": "【产品 Agent·无记忆对照】我没有可用的项目记忆：不知道目标用户、预算、既往结论和未决问题，也无法追溯任何出处。只能给通用建议：先做用户调研、再定 MVP、控制成本。针对「盈利模式是什么？」我无法给出有依据的具体数字。",
+        "recalled_count": {
+          "core": 0,
+          "handoff": 0,
+          "private": 0
+        },
+        "citations_count": 0,
+        "keywords_hit": [],
+        "fact_hit_rate": 0.0,
+        "all_keywords_hit": false
+      }
+    },
+    {
+      "id": "q-platform",
+      "agent": "pm",
+      "question": "技术选型是什么？",
+      "expect_keys": [
+        "platform"
+      ],
+      "expect_keywords": [
+        "小程序",
+        "云开发"
+      ],
+      "with_memory": {
+        "answer_head": "【产品 Agent】我接手了 researcher 的交接包：已确认事实——3000（出处：预置剧本·访谈记录）；校内微信群与闲鱼（出处：预置剧本·竞品分析）；演示用样本说明（出处：预置剧本·方法说明）；本校大二大三学生（出处：预置剧本·访",
+        "engine": "offline",
+        "recalled_count": {
+          "core": 1,
+          "handoff": 1,
+          "private": 1
+        },
+        "citations_count": 2,
+        "traceable_citations": 2,
+        "cited_keys": [
+          "platform"
+        ],
+        "expect_keys_hit": [
+          "platform"
+        ],
+        "keywords_hit": [
+          "小程序",
+          "云开发"
+        ],
+        "keywords_total": 2,
+        "fact_hit_rate": 1.0,
+        "all_keywords_hit": true,
+        "has_bracket_citation": true
+      },
+      "without_memory": {
+        "answer_head": "【产品 Agent·无记忆对照】我没有可用的项目记忆：不知道目标用户、预算、既往结论和未决问题，也无法追溯任何出处。只能给通用建议：先做用户调研、再定 MVP、控制成本。针对「技术选型是什么？」我无法给出有依据的具体数字。",
+        "recalled_count": {
+          "core": 0,
+          "handoff": 0,
+          "private": 0
+        },
+        "citations_count": 0,
+        "keywords_hit": [],
+        "fact_hit_rate": 0.0,
+        "all_keywords_hit": false
+      }
+    },
+    {
+      "id": "q-metrics",
+      "agent": "pm",
+      "question": "成功指标是什么？",
+      "expect_keys": [
+        "success_metrics"
+      ],
+      "expect_keywords": [
+        "300",
+        "200",
+        "50"
+      ],
+      "with_memory": {
+        "answer_head": "【产品 Agent】我接手了 researcher 的交接包：已确认事实——3000（出处：预置剧本·访谈记录）；校内微信群与闲鱼（出处：预置剧本·竞品分析）；演示用样本说明（出处：预置剧本·方法说明）；本校大二大三学生（出处：预置剧本·访",
+        "engine": "offline",
+        "recalled_count": {
+          "core": 1,
+          "handoff": 1,
+          "private": 1
+        },
+        "citations_count": 2,
+        "traceable_citations": 2,
+        "cited_keys": [
+          "success_metrics"
+        ],
+        "expect_keys_hit": [
+          "success_metrics"
+        ],
+        "keywords_hit": [
+          "300",
+          "200",
+          "50"
+        ],
+        "keywords_total": 3,
+        "fact_hit_rate": 1.0,
+        "all_keywords_hit": true,
+        "has_bracket_citation": true
+      },
+      "without_memory": {
+        "answer_head": "【产品 Agent·无记忆对照】我没有可用的项目记忆：不知道目标用户、预算、既往结论和未决问题，也无法追溯任何出处。只能给通用建议：先做用户调研、再定 MVP、控制成本。针对「成功指标是什么？」我无法给出有依据的具体数字。",
+        "recalled_count": {
+          "core": 0,
+          "handoff": 0,
+          "private": 0
+        },
+        "citations_count": 0,
+        "keywords_hit": [],
+        "fact_hit_rate": 0.0,
+        "all_keywords_hit": false
+      }
+    },
+    {
+      "id": "q-risks",
+      "agent": "writer",
+      "question": "主要风险有哪些？",
+      "expect_keys": [
+        "risks"
+      ],
+      "expect_keywords": [
+        "开学季",
+        "书源"
+      ],
+      "with_memory": {
+        "answer_head": "【写作 Agent】我接手了 pm 的交接包：已确认事实——只做开学季教材专区（出处：预置剧本·产品评审）；不做支付物流和多校区（出处：预置剧本·产品评审）；首版不抽成（出处：预置剧本·产品评审）；8000（出处：现场·产品评审会）；4周排",
+        "engine": "offline",
+        "recalled_count": {
+          "core": 1,
+          "handoff": 1,
+          "private": 1
+        },
+        "citations_count": 2,
+        "traceable_citations": 2,
+        "cited_keys": [
+          "risks"
+        ],
+        "expect_keys_hit": [
+          "risks"
+        ],
+        "keywords_hit": [
+          "开学季",
+          "书源"
+        ],
+        "keywords_total": 2,
+        "fact_hit_rate": 1.0,
+        "all_keywords_hit": true,
+        "has_bracket_citation": true
+      },
+      "without_memory": {
+        "answer_head": "【写作 Agent·无记忆对照】我没有可用的项目记忆：不知道目标用户、预算、既往结论和未决问题，也无法追溯任何出处。只能给通用建议：先做用户调研、再定 MVP、控制成本。针对「主要风险有哪些？」我无法给出有依据的具体数字。",
+        "recalled_count": {
+          "core": 0,
+          "handoff": 0,
+          "private": 0
+        },
+        "citations_count": 0,
+        "keywords_hit": [],
+        "fact_hit_rate": 0.0,
+        "all_keywords_hit": false
+      }
+    },
+    {
+      "id": "q-positioning",
+      "agent": "writer",
+      "question": "立项书定位怎么写？",
+      "expect_keys": [
+        "positioning"
+      ],
+      "expect_keywords": [
+        "本校",
+        "教材循环"
+      ],
+      "with_memory": {
+        "answer_head": "【写作 Agent】我接手了 pm 的交接包：已确认事实——只做开学季教材专区（出处：预置剧本·产品评审）；不做支付物流和多校区（出处：预置剧本·产品评审）；首版不抽成（出处：预置剧本·产品评审）；8000（出处：现场·产品评审会）；4周排",
+        "engine": "offline",
+        "recalled_count": {
+          "core": 1,
+          "handoff": 1,
+          "private": 1
+        },
+        "citations_count": 2,
+        "traceable_citations": 2,
+        "cited_keys": [
+          "positioning"
+        ],
+        "expect_keys_hit": [
+          "positioning"
+        ],
+        "keywords_hit": [
+          "本校",
+          "教材循环"
+        ],
+        "keywords_total": 2,
+        "fact_hit_rate": 1.0,
+        "all_keywords_hit": true,
+        "has_bracket_citation": true
+      },
+      "without_memory": {
+        "answer_head": "【写作 Agent·无记忆对照】我没有可用的项目记忆：不知道目标用户、预算、既往结论和未决问题，也无法追溯任何出处。只能给通用建议：先做用户调研、再定 MVP、控制成本。针对「立项书定位怎么写？」我无法给出有依据的具体数字。",
+        "recalled_count": {
+          "core": 0,
+          "handoff": 0,
+          "private": 0
+        },
+        "citations_count": 0,
+        "keywords_hit": [],
+        "fact_hit_rate": 0.0,
+        "all_keywords_hit": false
+      }
+    },
+    {
+      "id": "q-budget",
+      "agent": "pm",
+      "question": "首期预算上限多少？",
+      "expect_keys": [
+        "budget"
+      ],
+      "expect_keywords": [
+        "8000"
+      ],
+      "with_memory": {
+        "answer_head": "【产品 Agent】我接手了 researcher 的交接包：已确认事实——3000（出处：预置剧本·访谈记录）；校内微信群与闲鱼（出处：预置剧本·竞品分析）；演示用样本说明（出处：预置剧本·方法说明）；本校大二大三学生（出处：预置剧本·访",
+        "engine": "offline",
+        "recalled_count": {
+          "core": 1,
+          "handoff": 1,
+          "private": 1
+        },
+        "citations_count": 2,
+        "traceable_citations": 2,
+        "cited_keys": [
+          "budget"
+        ],
+        "expect_keys_hit": [
+          "budget"
+        ],
+        "keywords_hit": [
+          "8000"
+        ],
+        "keywords_total": 1,
+        "fact_hit_rate": 1.0,
+        "all_keywords_hit": true,
+        "has_bracket_citation": true
+      },
+      "without_memory": {
+        "answer_head": "【产品 Agent·无记忆对照】我没有可用的项目记忆：不知道目标用户、预算、既往结论和未决问题，也无法追溯任何出处。只能给通用建议：先做用户调研、再定 MVP、控制成本。针对「首期预算上限多少？」我无法给出有依据的具体数字。",
+        "recalled_count": {
+          "core": 0,
+          "handoff": 0,
+          "private": 0
+        },
+        "citations_count": 0,
+        "keywords_hit": [],
+        "fact_hit_rate": 0.0,
+        "all_keywords_hit": false
+      }
+    },
+    {
+      "id": "q-mixed",
+      "agent": "writer",
+      "question": "立项书里预算、目标用户和 MVP 范围怎么写？",
+      "expect_keys": [
+        "budget",
+        "users",
+        "mvp_scope"
+      ],
+      "expect_keywords": [
+        "8000",
+        "大二",
+        "开学季"
+      ],
+      "with_memory": {
+        "answer_head": "【写作 Agent】我接手了 pm 的交接包：已确认事实——只做开学季教材专区（出处：预置剧本·产品评审）；不做支付物流和多校区（出处：预置剧本·产品评审）；首版不抽成（出处：预置剧本·产品评审）；8000（出处：现场·产品评审会）；4周排",
+        "engine": "offline",
+        "recalled_count": {
+          "core": 3,
+          "handoff": 1,
+          "private": 1
+        },
+        "citations_count": 4,
+        "traceable_citations": 4,
+        "cited_keys": [
+          "budget",
+          "mvp_scope",
+          "users"
+        ],
+        "expect_keys_hit": [
+          "budget",
+          "mvp_scope",
+          "users"
+        ],
+        "keywords_hit": [
+          "8000",
+          "大二",
+          "开学季"
+        ],
+        "keywords_total": 3,
+        "fact_hit_rate": 1.0,
+        "all_keywords_hit": true,
+        "has_bracket_citation": true
+      },
+      "without_memory": {
+        "answer_head": "【写作 Agent·无记忆对照】我没有可用的项目记忆：不知道目标用户、预算、既往结论和未决问题，也无法追溯任何出处。只能给通用建议：先做用户调研、再定 MVP、控制成本。针对「立项书里预算、目标用户和 MVP 范围怎么写？」我无法给出有依据",
+        "recalled_count": {
+          "core": 0,
+          "handoff": 0,
+          "private": 0
+        },
+        "citations_count": 0,
+        "keywords_hit": [],
+        "fact_hit_rate": 0.0,
+        "all_keywords_hit": false
+      }
+    }
+  ]
+}

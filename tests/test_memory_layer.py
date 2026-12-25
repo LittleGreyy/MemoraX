@@ -19,7 +19,8 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from src.memory_store import MemoryStore, HANDOFF_FIELDS, abs_time, iso_from_ms  # noqa: E402
+from src.memory_store import (MemoryStore, HANDOFF_FIELDS, SHARED_USER,  # noqa: E402
+                               abs_time, iso_from_ms)
 from src.fake_memorax import FakeMemorax  # noqa: E402
 from src.memorax_client import MemoraxClient  # noqa: E402
 
@@ -87,7 +88,7 @@ class MemoryLayerTest(unittest.TestCase):
     def test_search_uses_documented_filters_only(self):
         self.store.search_core("预算")
         _, user_id, top_k, filters = self.fake.calls[-1]
-        self.assertEqual(user_id, "t7-shared")
+        self.assertEqual(user_id, SHARED_USER)
         self.assertEqual(filters, {"and": [{"app_id": {"eq": "t7-agent-memory"}}]})
         self.assertTrue(1 <= top_k <= 50)
 
@@ -116,6 +117,14 @@ class MemoryLayerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.write_handoff(from_agent="pm", to_agent="writer", session_id="s1",
                                      packet=None)
+
+    def test_read_handoff_keeps_latest_per_direction(self):
+        """同一方向重复写交接包（网络重试/重跑），接手方只继承最新一份。"""
+        self.store.write_handoff(from_agent="researcher", to_agent="pm", session_id="s2",
+                                 packet=make_packet(task="调研交接·更新版"))
+        hits = self.store.read_handoff("pm", top_k=3)
+        self.assertEqual(len(hits), 1)
+        self.assertIn("更新版", hits[0]["memory"])
 
     # ---- 冲突 ----
     def test_detect_conflict(self):
@@ -518,6 +527,29 @@ class MemoryLayerTest(unittest.TestCase):
         self.assertIsNone(self.store._ts("不是时间"))
         self.assertLess(self.store._ts("不是时间") or self.store._time_or_min(None),
                         self.store._ts("2026-12-01T08:00:00Z"))
+
+    def test_resolution_record_carries_winner_source(self):
+        """裁决记录要带上胜者说法的出处（source / proposer），否则展示层只能标「未注明」。"""
+        self.store.write_core("预算 8000 元", agent_id="pm", session_id="s2",
+                              fact_key="budget", source="评审会", claim="8000")
+        self.store.resolve_conflict(fact_key="budget", winner_index=1, resolver="pm",
+                                    reason="评审会拍板", session_id="s2")
+        meta = self.fake.mems[-1]["metadata"]
+        self.assertEqual(meta["source"], "评审会")
+        self.assertEqual(meta["proposer"], "pm")
+        # 胜者没有 source 时兜底成「冲突裁决」，不能是空
+        self.store.record_conflict(fact_key="budget2", claim="a", source="", agent_id="r")
+        self.store.record_conflict(fact_key="budget2", claim="b", source="访谈", agent_id="pm")
+        self.store.resolve_conflict(fact_key="budget2", winner_index=0, resolver="pm", reason="x")
+        self.assertEqual(self.fake.mems[-1]["metadata"]["source"], "冲突裁决")
+
+    def test_save_ledger_is_atomic(self):
+        """账本落盘不能留下半截 JSON：写完不应残留 .tmp 文件，内容可被重新加载。"""
+        self.store.write_core("预算 8000 元", agent_id="pm", session_id="s2",
+                              fact_key="budget", source="评审会", claim="8000")
+        self.assertFalse(os.path.exists(self.ledger + ".tmp"))
+        reloaded = MemoryStore(client=self.fake, ledger_path=self.ledger)
+        self.assertIn("budget", reloaded.ledger["facts"])
 
     def test_custom_app_id_isolates_smoke_data(self):
         smoke = MemoryStore(client=self.fake, ledger_path=self.ledger + ".smoke",

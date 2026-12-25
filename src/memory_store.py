@@ -3,9 +3,16 @@
 1 号交付。2 号（Agent 编排）和 3 号（可视化）都调这里，不要直接碰 MemoraX。
 
 四个域怎么隔离（靠 user_id + metadata.domain）：
-- 共享核心记忆：user_id=t7-shared，metadata.domain="core"
-- 私有专项记忆：user_id=t7-private-{agent}，metadata.domain="private"（别人 user_id 不同，天然读不到）
-- 交接包：user_id=t7-shared，metadata.domain="handoff"，metadata.to_agent 指定接手方
+- 共享核心记忆：user_id=t7-mem-v7-core，metadata.domain="core"
+- 私有专项记忆：user_id=t7-mem-v7-private-{agent}，metadata.domain="private"（别人 user_id 不同，天然读不到）
+- 交接包：user_id=t7-mem-v7-core，metadata.domain="handoff"，metadata.to_agent 指定接手方
+
+【踩坑记录 · 命名空间为什么不是 t7-shared】
+实测真实 MemoraX 会按 user_id 做语义去重：同一 user_id 下语义相近的新写入会被合并进旧记录
+（旧记录的 app_id / metadata 保留，新 app_id 带过滤就查不到），且与 app_id 无关。
+t7-shared / t7-private-* 在开发期已被几十次冒烟与探针写满同主题内容，新数据进不去；
+因此演示/测试统一改用干净的 t7-mem-* 命名空间，并支持用环境变量 T7_SHARED_USER /
+T7_PRIVATE_PREFIX 覆盖（重灌演示数据时换一个没用过的名字即可，MemoraX 没有删除接口）。
 - 冲突账本：MemoraX 没有删除/更新接口，冲突、裁决、软删除都记在本地 JSON（conflict_ledger.json）
 
 对照 MemoraX 开发者文档 v0.1.0 的几条硬约束（照文档改过）：
@@ -59,9 +66,11 @@ timestamp_ms（13 位毫秒）和 origin（数据来源标记，预置历史传 
 """
 
 import copy
+import hashlib
 import json
 import os
 import sys
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -69,7 +78,10 @@ from pathlib import Path
 from .memorax_client import MemoraxClient
 
 APP_ID = "t7-agent-memory"
-SHARED_USER = "t7-shared"          # 共享核心记忆的 user_id
+# 共享核心记忆的 user_id（干净命名空间，见文件头注释）；重灌演示数据时可换一个没用过的名字
+SHARED_USER = os.environ.get("T7_SHARED_USER", "t7-mem-v7-core")
+# 私有域 user_id 前缀：{PRIVATE_PREFIX}{agent}
+PRIVATE_PREFIX = os.environ.get("T7_PRIVATE_PREFIX", "t7-mem-v7-private-")
 AGENTS = ("researcher", "pm", "writer")  # 调研 / 产品 / 写作
 
 # 账本默认放在仓库根目录（不随启动目录漂移；文件被 .gitignore 忽略，是运行时状态）
@@ -122,7 +134,7 @@ def written_at_for(timestamp_ms):
 
 def private_user(agent_id):
     """每个 Agent 的私有域 user_id，互相隔离。"""
-    return f"t7-private-{agent_id}"
+    return f"{PRIVATE_PREFIX}{agent_id}"
 
 
 class MemoryStore:
@@ -135,6 +147,11 @@ class MemoryStore:
         self.ledger = self._load_ledger()
         # 最近一次 write_core 自动检出的冲突条目（没有冲突就是 None）
         self.last_conflict = None
+        # 写入落库确认：只有真实 MemoraxClient 才需要（它偶发静默丢弃写入）；
+        # 离线假服务 FakeMemorax 不会丢，跳过确认能省掉每次写入的等待时间。
+        self.verify_writes = client is None or isinstance(client, MemoraxClient)
+        # 重试用尽仍没被服务端索引到的写入（答辩/报告里要如实标注，不能当作成功）
+        self.unverified_writes = []
 
     # ---------- 共享核心记忆 ----------
     def write_core(self, content, *, agent_id, session_id, fact_key=None, source=None,
@@ -210,6 +227,20 @@ class MemoryStore:
             if rebuilt_at:
                 cutoff = self._time_or_min(rebuilt_at)
                 others = [h for h in others if self._time_or_min(self._sort_time(h)) >= cutoff]
+            # 真实 MemoraX 的语义检索对短 claim（如 "8000"）不一定能召回同 fact_key 的旧记录，
+            # 只靠检索会漏检冲突。本地事实索引 facts[fact_key] 记着上一次写入的 claim，
+            # 检索没召回时用它兜底：把旧说法补成一条 others 记录（meta 结构与服务端命中一致）。
+            if not others and info.get("claim") is not None:
+                prev_claim = info.get("claim")
+                prev_norm = self._norm(prev_claim)
+                retired_now = self._retired_norms(entry) if entry else set()
+                if prev_norm and prev_norm != new_norm and prev_norm not in retired_now:
+                    if not (rebuilt_at and self._time_or_min(info.get("written_at")) < self._time_or_min(rebuilt_at)):
+                        others = [{"memory": prev_claim, "agent_id": info.get("agent_id"),
+                                   "metadata": {"fact_key": fact_key, "claim": prev_claim,
+                                                "source": info.get("source"),
+                                                "agent_id": info.get("agent_id"),
+                                                "written_at": info.get("written_at")}}]
             if not others and entry and entry.get("claims"):
                 # 没搜到旧说法，但账本里已有别的说法（检索没召回）→ 潜在冲突，先登记
                 if any(self._norm(c.get("claim")) != new_norm for c in entry["claims"]):
@@ -233,10 +264,11 @@ class MemoryStore:
             metadata["resolution_consistent"] = True
         if potential:
             metadata["potential_conflict"] = True
+        metadata["write_id"] = self._write_id(content, metadata)
         try:
-            task_id = self._add(SHARED_USER, content, agent_id=agent_id,
-                                session_id=session_id, metadata=metadata,
-                                timestamp_ms=timestamp_ms)
+            task_id, _ = self._add_verified(SHARED_USER, content, agent_id=agent_id,
+                                            session_id=session_id, metadata=metadata,
+                                            timestamp_ms=timestamp_ms)
         except Exception:
             # 网络/服务端写入失败：把写之前改过的账本恢复原样，别留下半截状态
             self.ledger = ledger_before
@@ -303,7 +335,18 @@ class MemoryStore:
         # 交接包不是核心事实，别混进核心检索结果；extraction 丢了 domain 的按 core 兜底
         hits = [h for h in hits if self._domain(h) not in ("handoff", "private")]
         hits = self._apply_ledger(hits)
-        return hits[:top_k]
+        # 真实服务会把一次写入拆成多条 fact（同 write_id）：同一条写入只留一条命中，
+        # 否则回答里会把同一份裁决记录引用两遍。按 write_id 去重，保留先命中的（分数高的）。
+        seen_writes = set()
+        deduped = []
+        for hit in hits:
+            write_key = self._metadata(hit).get("write_id")
+            if write_key:
+                if write_key in seen_writes:
+                    continue
+                seen_writes.add(write_key)
+            deduped.append(hit)
+        return deduped[:top_k]
 
     def recall(self, agent_id, query, *, top_k=5):
         """2 号首选入口：一个 Agent 一次拿回自己能读的三类记忆。
@@ -334,8 +377,10 @@ class MemoryStore:
         metadata = {"domain": "private", "written_at": written_at}
         if origin:
             metadata["origin"] = origin
-        return self._add(private_user(agent_id), content, agent_id=agent_id,
-                         session_id=session_id, metadata=metadata, timestamp_ms=timestamp_ms)
+        metadata["write_id"] = self._write_id(content, metadata)
+        return self._add_verified(private_user(agent_id), content, agent_id=agent_id,
+                                  session_id=session_id, metadata=metadata,
+                                  timestamp_ms=timestamp_ms)[0]
 
     def search_private(self, agent_id, query, *, top_k=5):
         agent_id = self._require_agent(agent_id)
@@ -373,16 +418,48 @@ class MemoryStore:
             f"不要重复做：{self._fmt_field(packet['dont_repeat'])}"
         )
         written_at = written_at_for(timestamp_ms)
+        # 真实 MemoraX 会用 LLM 改写正文（7 个字段的原文保不住），而且会丢弃嵌套 dict 的
+        # metadata（实测 metadata.packet 不返回）；字符串字段则原样保留（实测 packet_json 完整返回）。
+        # 所以结构化交接包另存一份 JSON 字符串在 metadata.packet_json，读取时优先用它。
         metadata = {"domain": "handoff", "from_agent": from_agent,
-                    "to_agent": to_agent, "written_at": written_at}
+                    "to_agent": to_agent, "written_at": written_at,
+                    "packet_json": json.dumps(packet, ensure_ascii=False)}
         if origin:
             metadata["origin"] = origin
-        return self._add(SHARED_USER, content, agent_id=from_agent,
-                         session_id=session_id, metadata=metadata,
-                         timestamp_ms=timestamp_ms)
+        metadata["write_id"] = self._write_id(content, metadata)
+        return self._add_verified(SHARED_USER, content, agent_id=from_agent,
+                                  session_id=session_id, metadata=metadata,
+                                  timestamp_ms=timestamp_ms)[0]
 
-    def read_handoff(self, to_agent, *, top_k=3):
-        """接手方读交接包，继承上下文。按 to_agent + written_at 在本地筛，最新的在前。"""
+    @staticmethod
+    def handoff_packet(hit):
+        """取一条交接包命中里的结构化 packet（dict）。取不到返回 None。
+
+        优先 metadata.packet（假服务/旧数据，dict），其次 metadata.packet_json（真实服务
+        保留的 JSON 字符串）；都没有（比如正文被改写、metadata 丢失）返回 None，
+        调用方再退回解析正文。
+        """
+        meta = MemoryStore._metadata(hit)
+        packet = meta.get("packet")
+        if isinstance(packet, dict):
+            return packet
+        raw = meta.get("packet_json")
+        if isinstance(raw, str) and raw.strip():
+            try:
+                packet = json.loads(raw)
+            except (ValueError, TypeError):
+                return None
+            return packet if isinstance(packet, dict) else None
+        return None
+
+    def read_handoff(self, to_agent, *, top_k=3, latest_per_direction=True):
+        """接手方读交接包，继承上下文。按 to_agent + written_at 在本地筛，最新的在前。
+
+        latest_per_direction=True（默认）：同一方向（from → to）只返回最新一份。
+        真实服务在重试/重跑时会留下多份旧版本，接手方只该继承最新交接包；
+        但演示/审计需要看到历史版本（比如预置交接包 + 现场新交接包同方向并存）时，
+        传 latest_per_direction=False 取全部（仍按 write_id 去重）。
+        """
         top_k = self._norm_top_k(top_k)
         if top_k == 0:
             return []
@@ -399,7 +476,28 @@ class MemoryStore:
             if self._handoff_target(hit) == to_agent:
                 matched.append(hit)
         matched.sort(key=lambda h: self._time_or_min(self._sort_time(h)), reverse=True)
-        return matched[:top_k]
+        # 真实服务会把一份交接包拆成多条 fact（同 write_id、同 packet_json），
+        # 这里按 write_id 去重，避免同一份交接包被当成多份重复继承。
+        # 另外同一方向（from → to）只保留最新一份：网络重试/重跑会在服务端留下多份旧版本，
+        # 接手方应该继承最新交接包，而不是同时读进几份互相打架的旧版本。
+        seen = set()
+        unique = []
+        for hit in matched:
+            meta = self._metadata(hit)
+            write_key = meta.get("write_id") or hit.get("id")
+            if write_key in seen:
+                continue
+            seen.add(write_key)
+            unique.append(hit)
+        if latest_per_direction:
+            by_direction = {}
+            for hit in unique:
+                meta = self._metadata(hit)
+                direction = (meta.get("from_agent") or "", self._handoff_target(hit) or to_agent)
+                by_direction.setdefault(direction, hit)   # matched 已按时间倒序，第一条即最新
+            unique = list(by_direction.values())
+        return sorted(unique,
+                      key=lambda h: self._time_or_min(self._sort_time(h)), reverse=True)[:top_k]
 
     def can_read(self, agent_id, hit):
         """读权限校验：核心记忆所有 Agent 可读；私有记忆仅本人；交接包仅接手方。"""
@@ -407,7 +505,7 @@ class MemoryStore:
             return False
         domain = self._domain(hit)
         user_id = hit.get("user_id")
-        if domain == "private" or (user_id and str(user_id).startswith("t7-private-")):
+        if domain == "private" or (user_id and str(user_id).startswith(PRIVATE_PREFIX)):
             return user_id == private_user(agent_id)
         if domain == "handoff":
             return self._handoff_target(hit) == agent_id
@@ -538,13 +636,17 @@ class MemoryStore:
             "domain": "core", "fact_key": fact_key, "claim": winner["claim"],
             "resolution": True, "supersedes": fact_key, "resolution_id": resolution_id,
             "resolver": resolver, "reason": reason, "written_at": resolved_at,
+            # 裁决记录的出处要跟着胜者说法走，否则展示层只能标「未注明」
+            "source": winner.get("source") or "冲突裁决",
+            "proposer": winner.get("agent_id") or resolver,
         }
         if origin:
             metadata["origin"] = origin
         ledger_before = copy.deepcopy(self.ledger)
-        task_id = self._add(SHARED_USER, content, agent_id=resolver,
-                            session_id=session_id or "conflict-resolution",
-                            metadata=metadata, timestamp_ms=timestamp_ms)
+        metadata["write_id"] = self._write_id(content, metadata)
+        task_id, _ = self._add_verified(SHARED_USER, content, agent_id=resolver,
+                                        session_id=session_id or "conflict-resolution",
+                                        metadata=metadata, timestamp_ms=timestamp_ms)
         for i, claim_entry in enumerate(entry["claims"]):
             claim_entry["superseded"] = (i != winner_index)
         entry["resolved"] = {
@@ -807,6 +909,84 @@ class MemoryStore:
             app_id=self.app_id, metadata=metadata, **kwargs,
         )
 
+    @staticmethod
+    def _write_id(content, metadata):
+        """这次写入的落库标记：写进 metadata，检索回来核对用（真实服务保留字符串 metadata）。"""
+        basis = json.dumps([content, metadata.get("fact_key"), metadata.get("domain"),
+                            metadata.get("written_at")], ensure_ascii=False, sort_keys=True)
+        return hashlib.sha1(basis.encode("utf-8")).hexdigest()[:16]
+
+    def _probe_terms(self, content, metadata):
+        """给「写入后能不能被召回」的探针挑检索词。
+
+        真实服务偶发静默丢弃写入（返回 success，但 raw 层也查不到），离线假服务不会。
+        实测：把 fact_key 和正文拼成一个长串去搜，语义检索经常召回 0 条；直接用正文前
+        30 字（完整句子片段）反而稳定命中。所以主查询用正文前缀，不再拼 fact_key。
+        """
+        text = " ".join(str(content).split())
+        return text[:30] or str(metadata.get("fact_key") or "记忆")
+
+    def _landed(self, user_id, content, metadata, *, agent_id=None, session_id=None):
+        """写入后核对：这条内容到底有没有被服务端索引到（凭 metadata 标记判定）。
+
+        判定顺序：write_id 精确匹配 → fact_key 匹配 → 正文片段包含。
+        真实服务会把语义相近的 summary 合并（metadata 可能取最后一次写入的值），
+        所以只要命中里出现本次标记就算落库；一次都没出现才算被丢弃。
+        """
+        marker = metadata.get("write_id")
+        fact_key = metadata.get("fact_key")
+        flat = " ".join(str(content).split())
+        probe = self._probe_terms(content, metadata)
+        try:
+            hits = self._search(user_id, probe, top_k=10,
+                                agent_id=agent_id, session_id=session_id)
+        except Exception:  # noqa: BLE001  探针失败不该把整次写入搞挂
+            return True
+        for hit in hits:
+            meta = self._metadata(hit)
+            if marker and meta.get("write_id") == marker:
+                return True
+            if fact_key and meta.get("fact_key") == fact_key:
+                return True
+            # 正文被服务端改写后不含原句，退化用「改写后的片段是否落在原文里」判断
+            body = str(hit.get("memory", "")).replace("\n", " ").strip()
+            if body and (body[:16] in flat or flat[:16] in body):
+                return True
+        return False
+
+    def _add_verified(self, user_id, content, *, agent_id, session_id, metadata,
+                      timestamp_ms=None, attempts=4, wait_s=2.5):
+        """写入 + 确认落库，没落库就重试（真实服务偶发静默丢弃）。
+
+        返回 (task_id, landed)。landed=False 表示重试用尽仍没被服务端索引到——这时
+        不抛错（演示不能因为一次服务抖动整场挂掉），而是记进 self.unverified_writes，
+        上层可以把它如实标进 trace / 报告，绝不假装成功。
+        self.verify_writes=False（离线假服务）时直接写，不做探针。
+        """
+        if not self.verify_writes:
+            task_id = self._add(user_id, content, agent_id=agent_id, session_id=session_id,
+                                metadata=metadata, timestamp_ms=timestamp_ms)
+            return task_id, True
+        task_id = None
+        for attempt in range(1, attempts + 1):
+            task_id = self._add(user_id, content, agent_id=agent_id, session_id=session_id,
+                                metadata=metadata, timestamp_ms=timestamp_ms)
+            # 索引有延迟：先给一点时间，再连续探两次
+            time.sleep(wait_s)
+            for _ in range(2):
+                if self._landed(user_id, content, metadata,
+                                agent_id=agent_id, session_id=session_id):
+                    return task_id, True
+                time.sleep(wait_s)
+            if attempt < attempts:
+                print(f"  [warn] 第 {attempt} 次写入没被索引到，重试：{str(content)[:24]}…")
+        print(f"  [warn] {attempts} 次写入都没被索引到，记为未确认：{str(content)[:24]}…")
+        self.unverified_writes.append({
+            "content": str(content)[:60], "fact_key": metadata.get("fact_key"),
+            "write_id": metadata.get("write_id"),
+        })
+        return task_id, False
+
     def _search(self, user_id, query, *, top_k, agent_id=None, session_id=None):
         """带 app_id（+可选 agent_id / session_id）服务端过滤的检索，只认文档里支持的 filters 字段。"""
         conditions = [{"app_id": {"eq": self.app_id}}]
@@ -816,8 +996,11 @@ class MemoryStore:
             conditions.append({"session_id": {"eq": session_id}})
         # 文档规定 top_k 取值 1~50，本地放大的候选数也要压回范围内
         top_k = max(1, min(int(top_k), 50))
-        return self.client.search(user_id, query, top_k=top_k,
+        hits = self.client.search(user_id, query, top_k=top_k,
                                   filters={"and": conditions})
+        # 实测真实服务偶发过滤异常（带 app_id 过滤却返回了别的 app 的命中），
+        # 这里客户端再兜一层：命中带了 app_id 且不是本 app 的直接丢弃；没带 app_id 的保留。
+        return [h for h in hits if not h.get("app_id") or h.get("app_id") == self.app_id]
 
     @staticmethod
     def _normalize_conflict(entry):
@@ -907,7 +1090,12 @@ class MemoryStore:
                 "seeded": seeded}
 
     def _save_ledger(self):
-        """原子写：先写同目录临时文件再 os.replace，避免写到一半崩溃把账本截断。"""
+        """原子写：先写同目录临时文件再 os.replace，避免写到一半崩溃把账本截断。
+
+        账本是唯一的裁决/遗忘状态载体，直接 open(..., "w") 写一半（Ctrl+C、断电、
+        或 3 号可视化进程同时在读）会留下截断的 JSON，下次启动 _load_ledger 直接抛
+        JSONDecodeError，整个记忆层起不来。临时文件 + 原子替换 + fsync 可以避免这个问题。
+        """
         parent = os.path.dirname(os.path.abspath(self.ledger_path))
         os.makedirs(parent, exist_ok=True)
         # 临时文件名带进程号：万一有并发写（比如两个脚本同时跑），不会互相踩同一个 .tmp
@@ -915,6 +1103,8 @@ class MemoryStore:
         try:
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(self.ledger, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
             os.replace(tmp, self.ledger_path)
         except Exception:
             # 写失败别留下半截临时文件

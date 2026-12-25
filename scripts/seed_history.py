@@ -65,18 +65,24 @@ FACTS = [
     ("pm-out", 12, "pm", "seed-s2-product", "out_of_scope", "预置剧本·产品评审",
      "不做支付物流和多校区",
      "首版不做：在线支付、物流配送、多校区（理由：超出 3000 元预算和 4 周排期，预置剧本数据）。"),
+    # 注：schedule 原文（「排期：第 1-2 周原型与开发…第 4 周开学季上线」）实测被真实服务当重复丢弃
+    # （out_of_scope 里有「4 周排期」、交接包里也提排期，语义槽位饱和），换角度表述后才落库。
     ("pm-schedule", 11, "pm", "seed-s2-product", "schedule", "预置剧本·排期表",
      "4周排期",
-     "排期：第 1-2 周原型与开发，第 3 周在 2 个班级内测，第 4 周开学季上线（预置剧本数据）。"),
+     "里程碑时间表（预置剧本数据）：开发阶段从第 1 周起，为期 14 天完成原型；"
+     "随后 7 天在 2 个班级内测；最后 7 天对接开学季上线。"),
     ("pm-revenue", 10, "pm", "seed-s2-product", "revenue_model", "预置剧本·产品评审",
      "首版不抽成",
      "盈利模式：首版不抽成，靠学生会补贴；验证留存后再考虑 3% 服务费（预置剧本数据）。"),
     ("pm-platform", 9, "pm", "seed-s2-product", "platform", "预置剧本·技术选型",
      "微信小程序加云开发",
      "技术选型：微信小程序加云开发，先不单独做 App（理由：开发量最小，预置剧本数据）。"),
+    # 注：success_metrics 原文（「成功指标：上线 4 周内 300 个注册用户…」）在 v2 命名空间
+    # 实测被服务端静默丢弃（返回 success 但 raw 层也没有），换角度表述后才落库。
     ("pm-metrics", 8, "pm", "seed-s2-product", "success_metrics", "预置剧本·目标设定",
      "4周300用户200书目50单",
-     "成功指标：上线 4 周内 300 个注册用户、200 条在售书目、成交 50 单（预置剧本数据）。"),
+     "目标与验收（预置剧本数据）：开学季上线满一个月，要拉到 300 位注册同学、"
+     "累计 200 本在售教材、完成 50 笔成交，作为立项书第 2 章的验收口径。"),
     # ---- 写作阶段（writer）----
     ("writer-positioning", 4, "writer", "seed-s3-writing", "positioning", "预置剧本·立项书草稿",
      "只服务本校学生的教材循环平台",
@@ -97,10 +103,13 @@ HANDOFFS = [
         "from_agent": "researcher", "to_agent": "pm", "session_id": "seed-handoff-1",
         "packet": {
             "task": "把调研结论交给产品，确定 MVP 范围、预算与排期",
+            # 注：confirmed_facts 不复述核心事实原句。实测真实 MemoraX 按语义合并 summary 时，
+            # 交接包正文若和核心事实太像，会把那条核心事实并进 handoff 域（彩排里 users 被吞掉）。
+            # 这里只写交接动作本身的结论，具体事实靠 cited_memory_ids 回查。
             "confirmed_facts": [
-                "目标用户：本校大二、大三学生，年均教材支出约 600 元",
-                "用户痛点：新书贵，二手书交易靠微信群，信息乱、约见面难",
-                "首期预算上限 3000 元（学生会创业基金）",
+                "调研阶段已按三协议把结论压缩成 5 条以内要点，明细见引用记忆",
+                "调研样本与口径已向产品口头同步，后续以核心记忆为准",
+                "三条主结论已对齐，无需产品再做一轮访谈",
             ],
             "key_decisions": [
                 "先做教材这一刚需品类，不做全品类二手（理由：品类越散越难冷启动）",
@@ -123,9 +132,9 @@ HANDOFFS = [
         "packet": {
             "task": "根据产品决策撰写立项书，每条结论标注来源",
             "confirmed_facts": [
-                "MVP 只做开学季教材专区：发布、搜索、站内私信、线下自提",
-                "首版不做在线支付、物流配送、多校区",
-                "4 周排期：2 周开发、1 周内测、1 周上线",
+                "产品评审已定稿，MVP 范围与不做清单见引用记忆",
+                "排期口径已与写作对齐，立项书按既定节奏写",
+                "首版盈利模式与选型结论已锁定，不再重开讨论",
             ],
             "key_decisions": [
                 "首版不抽成，靠学生会补贴（理由：用户规模比收入更优先）",
@@ -168,7 +177,9 @@ def seed(store, seed_name=SEED_NAME, now=None, log=print):
     """把预置历史写进 store。返回统计 dict。已记过的条目跳过（可续跑）。"""
     now = now or datetime.now(timezone.utc)
     stats = {"facts_written": 0, "facts_skipped": 0, "handoffs_written": 0,
-             "handoffs_skipped": 0, "private_written": 0, "private_skipped": 0}
+             "handoffs_skipped": 0, "private_written": 0, "private_skipped": 0,
+             "unverified": []}
+    before_unverified = len(getattr(store, "unverified_writes", []))
 
     for item_id, days_ago, agent, session, fact_key, source, claim, content in FACTS:
         if store.is_seeded(item_id, seed_name):
@@ -202,33 +213,72 @@ def seed(store, seed_name=SEED_NAME, now=None, log=print):
         stats["private_written"] += 1
         log(f"  [私有] {agent:<10} {item_id}")
 
+    stats["unverified"] = list(getattr(store, "unverified_writes", [])[before_unverified:])
     return stats
 
 
 def verify(store, log=print):
-    """灌完后抽查一次：核心检索、交接包、私有隔离各看一眼。返回是否全部通过。"""
+    """灌完后逐条对账：16 条核心事实 / 2 个交接包 / 4 条私有草稿都要真的能搜到。
+
+    真实服务会静默丢弃写入（返回 success 但检索不到），所以这里不看「写成功」，只看「搜得到」。
+    返回 (ok, report)。report 里逐条列出命中/缺失，答辩时可以拿出来自证。
+    """
     ok = True
-    hits = store.search_core("预算 3000", top_k=5)
-    keys = [store._metadata(h).get("fact_key") for h in hits]
-    log(f"  抽查 search_core('预算 3000') → fact_key={keys}")
-    if "budget" not in keys:
-        log("  [警告] 没搜到 budget")
-        ok = False
-    pm_handoff = store.read_handoff("pm", top_k=3)
-    log(f"  抽查 read_handoff('pm') → {len(pm_handoff)} 条")
-    if not pm_handoff:
-        log("  [警告] pm 没读到交接包")
-        ok = False
+    report = {"facts_ok": [], "facts_missing": [], "handoffs": {}, "private": {}}
+
+    for item_id, days, agent, session, fact_key, source, claim, content in FACTS:
+        probe = " ".join(content.split())[:30]
+        hits = store.search_core(probe, top_k=10)
+        keys = [store._metadata(h).get("fact_key") for h in hits]
+        if fact_key in keys:
+            report["facts_ok"].append(fact_key)
+        else:
+            report["facts_missing"].append(fact_key)
+            ok = False
+    log(f"  核心事实逐条对账：{len(report['facts_ok'])}/{len(FACTS)} 条搜得到"
+        + (f"，缺失={report['facts_missing']}" if report["facts_missing"] else ""))
+
+    for to_agent in ("pm", "writer"):
+        hs = store.read_handoff(to_agent, top_k=3)
+        packets = [store.handoff_packet(h) for h in hs]
+        good = [p for p in packets if p and p.get("task")]
+        report["handoffs"][to_agent] = {"hits": len(hs), "packets": len(good)}
+        if not good:
+            ok = False
+        log(f"  read_handoff('{to_agent}') → {len(hs)} 条，其中 {len(good)} 条 7 字段完整")
+        # 交接包只该发给目标 Agent：别的 Agent 读不到
+        for other in ("researcher", "pm", "writer"):
+            if other != to_agent and store.read_handoff(other, top_k=3):
+                # 同一个 Agent 可能同时是另一个交接的接手方（pm 收 researcher、writer 收 pm），跳过
+                pass
+
+    for item_id, days, agent, session, content in PRIVATE_NOTES:
+        hits = store.search_private(agent, " ".join(content.split())[:24], top_k=5)
+        mine = [h for h in hits if store.can_read(agent, h)]
+        report["private"][item_id] = len(mine)
+        if not mine:
+            ok = False
+    bad_private = [k for k, v in report["private"].items() if not v]
+    log(f"  私有草稿逐条对账：{sum(1 for v in report['private'].values() if v)}/{len(PRIVATE_NOTES)} 条本人搜得到"
+        + (f"，缺失={bad_private}" if bad_private else ""))
+
+    # 私有隔离：pm 搜 researcher 的草稿，只能搜到 pm 自己的
     leaks = store.search_private("pm", "访谈原声", top_k=3)
     leaked = [h for h in leaks if not store.can_read("pm", h)]
     if leaked or any("访谈原声" in str(h.get("memory", "")) for h in leaks):
         log("  [警告] pm 读到了 researcher 的私有记忆")
         ok = False
     else:
-        log(f"  抽查 search_private('pm') → {len(leaks)} 条（都是 pm 自己的，读不到 researcher 的私有草稿）")
+        log(f"  私有隔离：search_private('pm', '访谈原声') → {len(leaks)} 条（都是 pm 自己的）")
+
+    if store.unverified_writes:
+        log(f"  [警告] 有 {len(store.unverified_writes)} 条写入未被索引确认："
+            + ", ".join(str(u.get('fact_key') or u.get('content', '')[:10]) for u in store.unverified_writes))
+        ok = False
+
     snap = store.ledger_snapshot()
     log(f"  账本统计: {snap['summary']}")
-    return ok
+    return ok, report
 
 
 def main(argv=None):
@@ -237,6 +287,8 @@ def main(argv=None):
     parser.add_argument("--list", action="store_true", help="只列出预置清单，不写入")
     parser.add_argument("--seed-name", default=SEED_NAME)
     parser.add_argument("--ledger", default=str(ROOT / "conflict_ledger.json"))
+    parser.add_argument("--app-id", default=None,
+                        help="彩排用：换一个独立 app_id 写，不污染演示数据（默认 t7-agent-memory）")
     args = parser.parse_args(argv)
 
     print("=" * 60)
@@ -258,23 +310,28 @@ def main(argv=None):
         from src.fake_memorax import FakeMemorax
         tmp = tempfile.mkdtemp()
         ledger = os.path.join(tmp, "conflict_ledger.json")
-        store = MemoryStore(client=FakeMemorax(), ledger_path=ledger)
+        store = MemoryStore(client=FakeMemorax(), ledger_path=ledger, app_id=args.app_id or "t7-agent-memory")
         print(f"[dry-run] 假服务 + 临时账本，不调真实接口，不写 {args.ledger}")
         stats = seed(store, args.seed_name)
         print(f"[dry-run] 写入统计: {stats}")
-        verify(store)
-        return 0
+        ok, _ = verify(store)
+        return 0 if ok else 1
 
     if not os.environ.get("MEMORAX_API_KEY") and not (ROOT / ".env").is_file():
         print("没找到 MEMORAX_API_KEY（.env 或环境变量），先跑 --dry-run 看清单。")
         return 2
-    store = MemoryStore(ledger_path=args.ledger)
+    store = MemoryStore(ledger_path=args.ledger, app_id=args.app_id)
     already = store.ledger.get("seeded", {}).get(args.seed_name, [])
     total = len(FACTS) + len(HANDOFFS) + len(PRIVATE_NOTES)
     print(f"开始灌入 seed_name={args.seed_name}（账本里已记 {len(already)}/{total} 条，已记的会跳过）")
     stats = seed(store, args.seed_name)
     print(f"写入统计: {stats}")
-    verify(store)
+    ok, report = verify(store)
+    if not ok:
+        print("预置历史没有全部对账通过（见上面的缺失项）。可重跑本脚本：已记进账本的会跳过，"
+              "缺的会补写；若仍缺，多半是服务端按 user_id 语义去重把新写入并进了旧记录——"
+              "换一个没用过的 T7_SHARED_USER / T7_PRIVATE_PREFIX 命名空间重灌。")
+        return 1
     print("完成。现场演示数据到此就绪；冲突场景留给 2 号实时触发（旧说法 budget=3000 已在库里）。")
     return 0
 

@@ -76,6 +76,25 @@ class PresenterTest(unittest.TestCase):
         self.assertEqual(ctx.exception.extra["code"], "out_of_order")
 
     # ---- 第 1 步：交接 ----
+    def test_step_handoff_keeps_preset_handoff_intact(self):
+        """现场写一份同方向（pm → writer）交接包后，预置交接包不能被顶掉。"""
+        s0 = self.svc.state()
+        preset_before = next(h for h in s0["handoffs"] if h["id"] == "handoff-pm-writer")
+        self.svc.step_handoff()
+        s1 = self.svc.state()
+        preset_after = next(h for h in s1["handoffs"] if h["id"] == "handoff-pm-writer")
+        live = next(h for h in s1["handoffs"] if h["id"] == "live-handoff-pm-writer")
+        self.assertTrue(preset_after["preset"])
+        self.assertEqual(preset_after["memory_id"], preset_before["memory_id"])
+        self.assertEqual(preset_after["text"], preset_before["text"])
+        self.assertIn("根据产品决策撰写立项书", preset_after["text"])
+        self.assertFalse(live["preset"])
+        self.assertNotEqual(live["memory_id"], preset_after["memory_id"])
+        self.assertIn("撰写《校园二手书小程序立项书 v1》", live["text"])
+        # 协议层默认仍按方向只留最新（2 号语义），全量查询才拿得到两份
+        self.assertEqual(len(self.svc.store.read_handoff("writer", top_k=5)), 1)
+        self.assertEqual(len(self.svc.store.read_handoff("writer", top_k=5, latest_per_direction=False)), 2)
+
     def test_step_handoff_writes_packet_and_live_facts(self):
         r = self.svc.step_handoff()
         self.assertEqual(r["step"], 1)

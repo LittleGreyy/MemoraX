@@ -39,11 +39,12 @@ python -m unittest discover -s tests            # 116 个离线测试（不联�
 | 交接包 | 压缩后的结构化摘要(3–5 条核心记忆) | 接手方 |
 | 冲突账本 | 同一事实的两种说法、证据、裁决结果 | 裁决者 |
 
-三条协议:
+三条协议 + 一条自洽检验:
 
 1. **谁能写** — 任何 Agent 可提出记忆,但正式决策必须带理由和来源;私有草稿不能直接写进共享核心记忆。
 2. **交接怎么压** — 只传 3–5 条核心记忆 + 结构化交接包,不复制聊天记录原文。
 3. **冲突怎么裁** — 同时保留两份说法和出处,交产品 Agent 或人裁决,结果写成新记录并标记 `supersedes`。
+4. **说法是否自洽** — 每条结论记着引用了哪几条记忆;呈现层 `_conclusions` 逐条重算:引用还在、说法没变 → 一致;同一 `fact_key` 出现另一种说法 → 需复核;引用的记忆被裁决取代/遗忘 → 失效并指向新记录。比对用 `_same_claim` 归一化后逐字比,不做模糊相似度。
 
 交接包固定字段:任务、已确认事实、关键决策及理由、未决问题、下一步、引用了哪几条记忆、不要重复做什么。
 
@@ -178,6 +179,17 @@ T7 重点考察四件事,这也是我们的验收标准:
 - **一致性** — 多个 Agent 对同一事实的表述是否自洽?
 
 加分项:记忆可视化、回答带出处、认真处理遗忘与隐私。
+
+**T7 四个评审点 → 落点在哪(逐条可查)**
+
+| 评审点 | 我们的做法 | 代码 / 现场证据 |
+|---|---|---|
+| 多主体建模 | 四个域(`user_id` + `metadata.domain`):共享核心 / 私有草稿(每人独立 `user_id`)/ 交接包(`to_agent`)/ 冲突账本;`can_read` 判权,私有草稿只有本人搜得到 | `src/memory_store.py::can_read / search_private / read_handoff`;`tests/test_memory_layer.py` 私有隔离用例;抽屉「记忆网络」三列 + 上锁的私有卫星 |
+| 记忆压缩 | 交接只传 3–5 条核心记忆 + 7 个固定字段(任务 / 已确认事实 / 关键决策及理由 / 未决问题 / 下一步 / 引用了哪几条记忆 / 不要重复做什么),不复制聊天原文;`build_packet` 按重要度选条,`cited_memory_ids` 保留回溯引用 | `src/agents.py::build_packet / _parse_handoff` + `src/memory_store.py::HANDOFF_FIELDS`;`webapp/service.py::_handoff_packet_of`;现场交接包点开可见 7 段 |
+| 冲突裁决 | 同一 `fact_key` 出现不同 `claim` → 协议层自动检出并登记账本(两边说法 + 出处并排、不合并);裁决写成带 `supersedes` 的新记忆,旧说法检索时被账本屏蔽(不删除、可审计) | `src/memory_store.py::detect_conflict / record_conflict / resolve_conflict`;`webapp/service.py::step_conflict / resolve`;抽屉「冲突裁决」并排卡 + 裁决前后检索对比 |
+| 一致性 | 每条结论记 `cites` + `assumes`(当时依据的说法);呈现层 `_conclusions` 每次刷新逐条重算:引用还在且说法没变 → 一致;同一事实出现另一种说法 → 需复核;引用的记忆被裁决取代 / 遗忘 → 失效并指向新记录。`_same_claim` 归一化后逐字比,不做前缀 / 模糊匹配 | `webapp/service.py::_conclusions / _same_claim`;`tests/test_presenter.py::test_step_conflict_detects_and_marks_stale_conclusions / test_same_claim_is_exact_not_prefix / test_outcome_when_8000_wins`;实测:第 2 步 3 条结论变「需复核」→ 采信 8000 后 3000 方 2 条变「失效」、8000 方 1 条回「一致」→ 第 4 步 v1 结论 `superseded_by=live-writer-v2-budget` |
+
+> 说明卡 `webapp/static/card.html` 第 2 块把这四条写成「四条协议」,打印出来一页 A4 可直接交评委。
 
 ## 技术约束(动手前必读)
 

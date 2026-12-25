@@ -17,6 +17,7 @@
 import copy
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -227,7 +228,7 @@ class PresenterService:
                 "at": h["at"], "cites": list(h.get("cites", [])),
                 "origin": "live", "preset": False,
                 "memory_id": (picked or {}).get("id"),
-                "packet": None,
+                "packet": self._handoff_packet_of(picked) if picked else None,
                 "readable_by": [h["to"]],
                 "text": (picked or {}).get("memory", ""),
             })
@@ -434,6 +435,54 @@ class PresenterService:
                 },
             },
         ]
+
+    def _handoff_packet_of(self, hit):
+        """从一条交接包命中里取结构化 packet（7 个固定字段）。
+
+        优先用协议层的 metadata.packet / packet_json；取不到（正文被服务端改写、metadata 丢了）
+        就解析正文「字段：值」兜底。取不到时返回 None，前端退回只显示正文。
+        没有这个兜底，现场交接包在页面上点开是空壳（h.packet=None，各段都不显示）。
+        """
+        packet = MemoryStore.handoff_packet(hit)
+        if isinstance(packet, dict) and packet:
+            return packet
+        text = str(hit.get("memory") or "")
+        label_map = {
+            "任务": "task", "已确认事实": "confirmed_facts", "关键决策及理由": "key_decisions",
+            "未决问题": "open_questions", "下一步": "next_steps",
+            "引用记忆": "cited_memory_ids", "不要重复做": "dont_repeat",
+        }
+        parsed = {}
+        for line in text.splitlines()[1:]:
+            if "：" not in line:
+                continue
+            label, value = line.split("：", 1)
+            key = label_map.get(label.strip())
+            if key:
+                parsed[key] = value.strip()
+        # 正文里的数组字段是「(1) …；(2) …」形式：拆回列表，前端按条显示
+        def as_list(v):
+            if isinstance(v, list):
+                return v
+            s = str(v or "").strip()
+            if not s or s == "无":
+                return []
+            # 先按「(n)」切（正文用「；」分隔、条目以 (1)/(2) 开头）
+            parts = [p.strip() for p in re.split(r"[；;]\s*(?=\()", s) if p.strip()]
+            if len(parts) <= 1:
+                parts = [p.strip() for p in re.split(r"[；;]", s) if p.strip()]
+            # 只剥掉条目开头的「(1) 」编号，不能用 lstrip（会把「(2) 4 周排期」的 4 也吃掉）
+            return [re.sub(r"^[(（]\s*\d+\s*[)）]\s*", "", p) for p in parts]
+        if not parsed:
+            return None
+        out = {}
+        for k in ("task", "dont_repeat"):
+            if parsed.get(k):
+                out[k] = parsed[k]
+        for k in ("confirmed_facts", "key_decisions", "open_questions", "next_steps", "cited_memory_ids"):
+            if k in parsed:
+                out[k] = as_list(parsed[k])
+        return out or None
 
     def _agent_activity(self, facts, private, handoffs):
         """每个 Agent 写了多少条核心事实（与记忆网络的分列口径一致：冲突中的事实按说法归各自提出者）。"""
@@ -881,7 +930,7 @@ class PresenterService:
                 "one": pack(one_reply, {"facts": 1, "handoffs": 0, "label": "第 1 天 · 刚写下 1 条记忆"}),
                 "memory": pack(memory_reply, {
                     "facts": len(self.store.list_facts()),
-                    "handoffs": len(self._live_state.get("handoffs", [])) + 2,
+                    "handoffs": len(self._live_state.get("handoffs", [])) + len(self._preset_handoff_index()),
                     "label": "第 21 天 · 当前演示库",
                 }),
                 "read_only": True,

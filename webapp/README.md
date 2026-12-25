@@ -28,8 +28,8 @@ python webapp/server.py --live --port 8765
 - **信息分层**：主画面只留「黑洞 + 轨道 + 当前一步」（右下「当前一幕」卡片），五个视图收进全屏抽屉；节点详情是右侧弹窗。
 - **按作者分扇区、整圈缓慢公转**（`W_ORBIT = 0.0042 rad/s`，约 25 分钟一圈）；交接时产品写的节点滑向写作行星的扇区（`localStorage` 记住归属）；新增节点落到本扇区最大空隙、淡入；失效节点淡出。
 - **动效**：入场仪式（1.4s 标题幕，可点击 / Esc 跳过）、转场冲击波（交接冷白 / 冲突琥珀 / 裁决暖红）、裁决落槌印章、数字滚动、冲突呼吸边、右下卡片换幕推入、换口径扫光（新定稿只扫一次）、失效结论压暗删除线；全部遵循 `prefers-reduced-motion`，「动效 开/关」可一键暂停。
-- **无 WebGL 回退**：`body.no-webgl` 用 CSS 径向渐变画一个静态「引力井」，页面仍可读可点。
-- **一页纸说明卡** `card.html`：自带样式的独立 A4 页，随账本状态实时更新，打印自动切白底。
+- **无 WebGL 回退**：`body.no-webgl` 用 CSS 径向渐变画一个静态「引力井」，页面仍可读可点；回退模式的几何（中心点 / 视界半径 / 轨道半径）与 WebGL 渲染器共用同一套公式（`fallbackGeo()` 对齐 `layoutNow()`），节点不会跑出屏幕，顶栏同时标出「渲染 CSS 回退」，不让评委误以为渲染坏了。
+- **一页纸说明卡** `card.html`：自带样式的独立 A4 页，随账本状态实时更新，打印自动切白底（`@media print` 里把浅色字全改深、`zoom:.78` 压到一页；改前 A4 宽下实测 1432px 会打成两页，改后 1004px、`printToPDF` 实测 1 页）。
 
 ## 演示路径（一条线：交接 → 冲突 → 裁决 → 结果变化）
 
@@ -110,6 +110,9 @@ python webapp/server.py --live --port 8765
 | `w-narrow.png` / `h-narrow.png` / `k-narrow.png` / `m-narrow.png` | 窄屏（≤900px）布局 |
 | `r3-dayone-empty-test.png` | 第 1 天 · 空实现测试：空库 / 第 1 天 / 第 21 天三栏对照（0 / 1 / 2 条引用） |
 | `r3-dayone-eval.png` | 同一视图下方：15 题有/无记忆评测表（100% vs 0%） |
+| `r5-no-webgl-fallback.png` | 无 WebGL 回退：CSS 引力井 + 节点全在屏内 + 顶栏标「渲染 CSS 回退」 |
+| `r5-no-webgl-drawer.png` | 回退模式下点「去裁决」仍能打开冲突裁决抽屉（功能不受影响） |
+| `r5-card-print-one-page.png` | 说明卡 `card.html` 的打印态：白底深字、整张压进一页 A4（`printToPDF` 实测 1 页） |
 
 > 旧版（星场版 / 星云版）截图保留在 `docs/screenshots/` 根目录与 `docs/screenshots/cosmos/`，仅作历史对照；当前界面以 `blackhole/` 为准。
 

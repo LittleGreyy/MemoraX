@@ -112,6 +112,15 @@ class PresenterTest(unittest.TestCase):
         self.assertEqual(len(live_handoff), 1)
         self.assertEqual((live_handoff[0]["from_agent"], live_handoff[0]["to_agent"]), ("pm", "writer"))
         self.assertTrue(live_handoff[0]["memory_id"])
+        # 现场交接包的结构化 packet 要能取到（否则前端点开是空壳）
+        pk = live_handoff[0]["packet"]
+        self.assertIsInstance(pk, dict)
+        for k in ("task", "confirmed_facts", "key_decisions", "open_questions", "next_steps"):
+            self.assertIn(k, pk)
+        self.assertTrue(all(isinstance(pk[k], list) and pk[k] for k in ("confirmed_facts", "key_decisions")))
+        # 条目开头的「(2) 」编号要剥掉，但正文开头的数字不能吃（「4 周排期」不能变「周排期」）
+        self.assertTrue(any(f.startswith("4 周排期") for f in pk["confirmed_facts"]), pk["confirmed_facts"])
+        self.assertFalse(any(f.lstrip().startswith("(") for f in pk["confirmed_facts"]))
         # 写作 Agent 真的能从 1 号协议层读到新交接包，别的 Agent 读不到
         hits = self.svc.store.read_handoff("writer", top_k=5)
         self.assertTrue(any("撰写《校园二手书小程序立项书 v1》" in h["memory"] for h in hits))
@@ -415,6 +424,11 @@ class PresenterTest(unittest.TestCase):
         self.assertGreaterEqual(len(r["memory"]["citations"]), 1)
         self.assertTrue(r["memory"]["inherited_handoff"])
         self.assertEqual(r["memory"]["store"]["facts"], 16)
+        # 第 21 天库里的交接包数 = 预置 2 份（不是写死的 +2：走完交接后会变成 3）
+        self.assertEqual(r["memory"]["store"]["handoffs"], 2)
+        self.svc.step_handoff()
+        r2 = self.svc.day_one("首期预算上限多少？")
+        self.assertEqual(r2["memory"]["store"]["handoffs"], 3)
         # 同一道题，引用数随记忆积累单调变多：0 → 1 → N
         self.assertLess(len(r["empty"]["citations"]), len(r["one"]["citations"]))
         self.assertLess(len(r["one"]["citations"]), len(r["memory"]["citations"]))

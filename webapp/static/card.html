@@ -102,8 +102,16 @@
     .print-btn a { background: rgba(16, 24, 46, .9); color: var(--ink); border-color: var(--line-2); }
     @media print {
       body { background: #fff; }
-      .sheet { background: #fff !important; color: #111 !important; border: 0; }
+      /* 打印要的是「一页纸」：A4 宽 794px 下正文换行变多，实测高 1432px（超 A4 的 1122px）；
+       * 用 zoom 0.78 压到 ~1004px，留出余量给不同浏览器字体差异，打印出来才真的是一页。
+       * 屏幕显示不受影响（只在 print 媒体生效）。 */
+      .sheet { background: #fff !important; color: #111 !important; border: 0; zoom: .78; }
       .sheet { margin: 0; box-shadow: none; width: auto; min-height: 0; padding: 9mm 10mm 7mm; }
+      /* 打印白底：深色主题里的浅色字要全部改深，否则白纸上白字看不见 */
+      .sheet h1, .box h2, .box h2 small, .proto-item, .proto-item b, .lead, .kv dt, .kv dd, .kv dd b,
+      .h-sub, .h-right, .h-right b, td, td b, th, .stat .sk, .flow-step .fs-k, .flow-step .fs-t, .flow-step .fs-d,
+      .declare, .declare b, .declare .sub, footer, footer b, .tag, .mono { color: #1a2233 !important; }
+      .sheet .box, .sheet .flow-step, .sheet .stat, .sheet .declare { background: #f7f9ff !important; border-color: #c9d3e8 !important; }
       .print-btn { display: none; }
       @page { size: A4; margin: 0; }
     }
@@ -187,11 +195,12 @@
     </div>
 
     <div class="box">
-      <h2><span class="n">2</span>三条协议 <small>协议层（1 号）</small></h2>
+      <h2><span class="n">2</span>四条协议 <small>协议层（1 号）+ 呈现层校验</small></h2>
       <div class="proto">
         <div class="proto-item"><span class="pn">1</span><div><b>谁能写</b> — 任何 Agent 可提出记忆，但正式决策必须带理由和来源；私有草稿不能直接写进共享核心记忆。</div></div>
         <div class="proto-item"><span class="pn">2</span><div><b>交接怎么压</b> — 只传 3–5 条核心记忆 + 结构化交接包（任务 / 已确认事实 / 关键决策及理由 / 未决问题 / 下一步 / 引用了哪几条记忆 / 不要重复做什么），不复制聊天记录原文。</div></div>
         <div class="proto-item"><span class="pn">3</span><div><b>冲突怎么裁</b> — 同时保留两份说法和出处，交产品 Agent 或人裁决，结果写成新记录并标记 <span class="mono">supersedes</span>。</div></div>
+        <div class="proto-item"><span class="pn">4</span><div><b>说法是否自洽</b> — 每条结论记着引用了哪几条记忆，呈现层逐条重算：引用还在、说法没变 → <b>一致</b>；同一事实出现另一种说法 → <b>需复核</b>；引用的记忆被裁决取代 / 遗忘 → <b>失效</b>并指向新记录。比对是归一化后逐字比（<span class="mono">_same_claim</span>），不做模糊匹配。</div></div>
       </div>
       <div style="margin-top:7px; border-top:1px dashed var(--line); padding-top:6px">
         <table>

@@ -98,7 +98,6 @@
     window.__bh = bh;
     window.__orbit = orbit;
     if (!bh) document.body.classList.add('no-webgl');
-
     var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     motion = !reduced;
     if (bh) { bh.setMotion(motion); bh.start(); }
@@ -228,15 +227,27 @@
     else if (bh) bh.setMouse(undefined, undefined, false);
     var L = bh ? bh.layout() : fallbackGeo();
     geo.cx = L.cx; geo.cy = L.cy; geo.shadowR = L.shadowR; geo.orbitRx = L.orbitRx;
+    if (!bh) syncFallbackVars(L);
     placeOrbit();
     tickFlow(dt);
     tickDust(dt);
   }
 
+  // 无 WebGL 时的几何：与 blackhole.js::layoutNow() 同一套公式（zoom / shadowR / 中心点），
+  // 否则回退模式节点会跑到屏幕外（旧版轨道半径 0.24*min(w,h)*1.42，比渲染器大 1.7 倍）。
   function fallbackGeo() {
     var w = window.innerWidth, h = window.innerHeight;
-    var s = Math.min(w, h) * 0.24;
-    return { cx: w * 0.62, cy: h * 0.46, shadowR: s, orbitRx: s * 1.42 };
+    var narrow = w < 900;
+    var zoom = narrow ? Math.max(0.30, Math.min(0.46, w / 1700)) : Math.max(0.5, Math.min(0.62, w / 2500));
+    var s = 1.207 * h * (2.598 / 9.0) * zoom * 0.985;
+    return { cx: w * (narrow ? 0.5 : 0.52), cy: h * (narrow ? 0.42 : 0.50), shadowR: s, orbitRx: s };
+  }
+  // 把 CSS 回退的「静态引力井」对齐到同一中心 / 半径（blackhole.css 里用 var(--fb-cx) 等）
+  function syncFallbackVars(L) {
+    var st = document.documentElement.style;
+    st.setProperty('--fb-cx', L.cx.toFixed(1) + 'px');
+    st.setProperty('--fb-cy', L.cy.toFixed(1) + 'px');
+    st.setProperty('--fb-r', L.shadowR.toFixed(1) + 'px');
   }
 
   /* ---------------- 状态 → 场景 ---------------- */
@@ -265,11 +276,14 @@
     var pN = (sm.preset_private || 0) + (sm.live_private || 0);
     // 数字滚动：只替换结构一次，之后按节点 id 更新文本（不重建 DOM，缓动才不会被掐断）
     if (!el.querySelector('#bm-facts')) {
+      var noGl = document.body.classList.contains('no-webgl');
       el.innerHTML =
         '<span>模式 <b>' + (S.mode === 'live' ? '真实 MemoraxClient' : '离线演示') + '</b></span>' +
         '<span>共享核心 <b id="bm-facts">' + factsN + '</b><i id="bm-cap"> / ' + capN + '</i></span>' +
         '<span>交接包 <b id="bm-hand">' + hN + '</b></span>' +
-        '<span>私有草稿 <b id="bm-priv">' + pN + '</b></span>';
+        '<span>私有草稿 <b id="bm-priv">' + pN + '</b></span>' +
+        // 无 WebGL 时明说一句，别让评委以为渲染坏了
+        (noGl ? '<span title="本机未启用 WebGL，用 CSS 径向渐变画的静态引力井；轨道与节点照常可点">渲染 <b>CSS 回退</b></span>' : '');
     } else {
       rollTo('facts', factsN, el.querySelector('#bm-facts'));
       el.querySelector('#bm-cap').textContent = ' / ' + capN;

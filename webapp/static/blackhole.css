@@ -621,12 +621,25 @@ button.chip:hover { border-color: var(--line-2); background: rgba(140, 160, 220,
   *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
 }
 
-/* ---------- 无 WebGL 回退：CSS 径向渐变画一个静态「引力井」，页面仍可读可点 ---------- */
+/* ---------- 无 WebGL 回退：CSS 径向渐变画一个静态「引力井」，页面仍可读可点 ----------
+ * 位置/半径由 app.js::syncFallbackVars() 每帧写入（--fb-cx / --fb-cy / --fb-r），
+ * 与 WebGL 渲染器同一套几何，回退模式轨道节点不会跑出屏幕。 */
 body.no-webgl .bh-canvas { display: none; }
 body.no-webgl .stage {
+  --fb-cx: 52vw; --fb-cy: 50vh; --fb-r: 14vmin;
   background:
-    radial-gradient(circle at 62% 46%, transparent 0 7.4%, rgba(255, 244, 214, .95) 7.7%, rgba(255, 208, 138, .9) 8.6%, rgba(240, 160, 60, .5) 12%, rgba(240, 160, 60, .14) 19%, transparent 28%),
-    radial-gradient(circle at 62% 46%, #000 0, #000 7.4%, transparent 7.7%),
-    radial-gradient(circle at 62% 46%, rgba(160, 178, 240, .30) 7%, rgba(90, 108, 180, .14) 24%, transparent 46%),
+    radial-gradient(circle at var(--fb-cx) var(--fb-cy),
+      transparent 0 calc(var(--fb-r) * 1.00),
+      rgba(255, 244, 214, .96) calc(var(--fb-r) * 1.03),
+      rgba(255, 208, 138, .92) calc(var(--fb-r) * 1.16),
+      rgba(240, 160, 60, .50) calc(var(--fb-r) * 1.62),
+      rgba(240, 160, 60, .14) calc(var(--fb-r) * 2.56),
+      transparent calc(var(--fb-r) * 3.80)),
+    radial-gradient(circle at var(--fb-cx) var(--fb-cy),
+      #000 0, #000 calc(var(--fb-r) * 1.00), transparent calc(var(--fb-r) * 1.04)),
+    radial-gradient(circle at var(--fb-cx) var(--fb-cy),
+      rgba(160, 178, 240, .28) calc(var(--fb-r) * 1.05),
+      rgba(90, 108, 180, .14) calc(var(--fb-r) * 2.8),
+      transparent calc(var(--fb-r) * 5.4)),
     #03050b;
 }

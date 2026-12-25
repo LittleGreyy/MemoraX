@@ -81,30 +81,87 @@ MemoraX 公开接口目前只有三个:
 src/
 ├── memorax_client.py   MemoraX 客户端：add / 轮询 / search（1 号）
 ├── memory_store.py     记忆协议层：四个域 / 交接包 / 冲突账本 / 容量淘汰 / 预置声明（1 号）
-└── fake_memorax.py     离线假服务：按文档 v0.1.0 建模，只给测试和 --dry-run 用
+├── fake_memorax.py     离线假服务：按文档 v0.1.0 建模，只给测试和 --dry-run 用
+└── agents.py           Agent 编排层：三个 Agent 角色 / 记忆化回答带出处 / 交接包压缩 / 冲突场景 / 有·无记忆对照（2 号）
 tests/
-└── test_memory_layer.py  离线测试：假服务按文档建模，不烧配额
+├── test_memory_layer.py  离线测试：假服务按文档建模，不烧配额（37 个）
+└── test_agents.py        编排层离线测试：接力 / 交接压缩 / 冲突裁决 / 对照 / 子句选条（14 个）
 scripts/
 ├── seed_history.py     预置历史种子：调研→产品→写作 21 天 16 条事实 + 2 份交接 + 4 条私有（全为预置剧本数据）
-└── smoke_test.py       全链路冒烟：写入→检索→冲突→裁决→遗忘→容量→预置→重载
+├── smoke_test.py       全链路冒烟：写入→检索→冲突→裁决→遗忘→容量→预置→重载
+├── demo_chain.py       编排演示入口：跑完整条接力链路，产出 web/trace.json 给 3 号界面
+└── eval_memory.py      对比评测：15 题 有记忆 vs 无记忆，产出 web/eval_report.{json,md,js}
+web/
+├── index.html          3 号呈现层：记忆网络图 / 引用溯源 / 冲突裁决台 / 有·无记忆对照 / 对比评测面板（离线回放 trace + eval）
+├── trace.js            demo_chain.py 生成的 live 轨迹（file:// 双击 index.html 也能看）
+├── trace.json          同一份轨迹的 JSON（--serve 或 fetch 用）
+├── trace.dryrun.*      --dry-run 回归产物（不覆盖 live trace）
+├── eval_report.json    eval_memory.py 的 live 评测结果（逐题 15 条）
+├── eval_report.md      同一份评测的 Markdown 报告
+├── eval_report.js      window.__EVAL__，供 file:// 直接打开 index.html 渲染评测面板
+├── eval_report.dryrun.*  --dry-run 回归产物（不覆盖 live 报告）
+docs/
+├── 01-预置历史说明.md        预置 22 条逐条清单 + 哪些是预置/哪些实时 + 对账方式
+├── 02-对比结果报告.md        15 题评测口径、汇总指标、逐题明细、诚实边界
+├── 03-记忆说明卡.md          一页纸「记忆说明卡」（提交物）
+├── 04-10分钟演示讲稿.md      10 分钟口播讲稿 + 视频分镜脚本
+├── 05-一键演示命令.md        离线 / live 命令顺序、重演注意、常见问题
+└── 06-真实服务踩坑记录.md    真实 MemoraX 实测踩坑与处理（答辩硬料）
 .env.example             环境变量样例（复制为 .env 填 Key）
 ```
 
 常用命令（都不需要 Key）：
 
 ```bash
-python -m unittest tests.test_memory_layer -v   # 单元测试（34 个）
+python -m unittest discover -s tests            # 51 个离线测试（1 号 37 + 2 号 14）
 python scripts/smoke_test.py --dry-run          # 全链路冒烟，假服务 + 临时账本
 python scripts/seed_history.py --list           # 看预置历史清单（不写）
 python scripts/seed_history.py --dry-run        # 假服务走一遍灌入，临时账本
+python scripts/demo_chain.py --dry-run          # 2 号编排演示：产出 web/trace.dryrun.json（离线，不覆盖 live 的 trace.json）
+python scripts/demo_chain.py --dry-run --serve  # 同上并起本地服务，打开 http://127.0.0.1:8765/index.html
+python scripts/eval_memory.py --dry-run         # 离线对比评测回归（写 web/eval_report.dryrun.*，不覆盖 live 报告）
 ```
 
-拿到 Key、在 `.env` 填好 `MEMORAX_API_KEY` 之后：
+拿到 Key、在 `.env` 填好 `MEMORAX_API_KEY` 之后（按顺序跑，详见 [docs/05-一键演示命令.md](docs/05-一键演示命令.md)）：
 
 ```bash
 python scripts/smoke_test.py                    # 真服务冒烟：每次换新 app_id=t7-agent-memory-smoke-<时间>，不碰演示数据，可反复跑
-python scripts/seed_history.py                  # 真写预置历史（幂等可续跑，写一条记一条）
+python scripts/seed_history.py                  # 真写预置历史（幂等可续跑，写一条记一条；结尾对账 16/16）
+python scripts/demo_chain.py                    # 真服务跑一遍演示链路 → web/trace.json + trace.js（live；彩排请加 --ledger/--app-id 隔离）
+python scripts/eval_memory.py                   # 真服务对比评测（只读检索，不写库）→ web/eval_report.{json,md,js}
 ```
+
+> 约定：`demo_chain.py --dry-run` 默认写 `web/trace.dryrun.json`（同名 `.js` 为 `web/trace.dryrun.js`），**不会覆盖 live 的 `web/trace.json` / `web/trace.js`**；要输出到别处加 `--out /tmp/trace_dry.json`（同名 `.js` 一起走）。
+> ⚠️ 现场重演冲突要**干净命名空间**：v7 里 budget 已裁决为 8000，重跑 s4 会 `detected=false`；换 `T7_SHARED_USER` / `T7_PRIVATE_PREFIX`（下一批用 v8，见 [docs/05](docs/05-一键演示命令.md) §2）。
+
+## 2 号编排层 & 3 号界面（已补齐）
+
+`src/agents.py` 把三个 Agent 接在 `MemoryStore` 上（不碰 HTTP，只调 1 号接口）：
+
+```python
+from src.agents import MemoryAgent, build_handoff, resolve, run_chain
+
+agent = MemoryAgent("researcher", store)
+reply = agent.ask("目标用户是谁？预算多少？")       # 带记忆回答，每条结论带 [fact_key] 出处
+none  = agent.ask_without_memory("目标用户是谁？")   # 同一问题的无记忆对照
+h = build_handoff(store, "researcher", "pm", "s1", "把调研结论交给产品")  # 压缩 3–5 条 + 7 字段
+resolve(store, "budget", "8000", resolver="pm", reason="评审会拍板")      # 裁决写回 supersedes
+trace = run_chain(store)                           # 9 步全链路，返回 trace dict
+```
+
+两种回答引擎，`reply["engine"]` 如实标注，答辩不要混说：
+
+- `offline`：没配 LLM Key 时的规则编排，回答由 recall 到的记忆按模板拼出（不是大模型生成），
+  可离线复现、供测试与断网兜底。
+- `llm`：配置 `MEMORAX_LLM_API_KEY`（或 `OPENAI_API_KEY`）+ 可选 `MEMORAX_LLM_BASE_URL` /
+  `MEMORAX_LLM_MODEL` 后，把记忆拼进 prompt 真调大模型；调用失败自动回退 `offline` 并在
+  `reply["note"]` 里记原因。
+
+`web/index.html` 读 `web/trace.json`（或 `trace.js`）：记忆网络图（谁写谁读谁继承 + 私有域隔离 +
+预置声明 + 冲突账本）、账本概览与容量条、9 步时间线（交接 → 冲突 → 裁决 → 裁决后检索 → 对照）、
+冲突裁决台（两边说法与出处并排，裁决后标采纳/被取代）、**对比评测面板**（读 `eval_report.js` 的
+15 题 live 结果：有记忆 vs 无记忆五项指标 + 逐题明细）。顶部徽章会显示 `DRY-RUN / LIVE` 与
+`离线规则编排 / 大模型`，`dry-run` 的轨迹不代表真实 MemoraX 返回。
 
 账本 `conflict_ledger.json` 默认在仓库根目录（已 gitignore，是运行时状态）；冒烟脚本用独立的
 `conflict_ledger.smoke.json`（每次真跑前自动清空），和演示数据分开。
@@ -141,6 +198,39 @@ memory = store.recall("pm", "预算")          # 一次拿回 core / handoff / p
 16 条核心事实（调研 7 / 产品 6 / 写作 3）、2 份交接包（researcher→pm、pm→writer）、4 条私有草稿。
 每条都带 `metadata.origin="preset:demo-history-v1"` 和过去的 `timestamp`（第 1–20 天），
 本地账本 `seeded` 段逐条记账，`list_facts()` 里 `preset=True`。现场由 2 号编排实时产生的记忆不带 `origin`。
+逐条清单、哪些是预置/哪些是实时、怎么对账见 [docs/01-预置历史说明.md](docs/01-预置历史说明.md)。
+
+### 对比评测（任务 4 交付）
+
+`scripts/eval_memory.py`：15 题覆盖调研 / 产品 / 写作，每题在「有记忆」与「无记忆」两种条件下各答一次，
+输出 `web/eval_report.{json,md,js}`（live）或 `web/eval_report.dryrun.*`（离线回归，不覆盖 live）。
+口径：回答引擎固定离线规则编排，衡量「记忆检索 + 引用链路」，不是大模型生成质量。
+当前 live 结果（`app_id=t7-agent-memory`，只读检索）：有记忆 引用率 100% / 出处可追溯率 100% /
+事实命中率 100% / 全中题 100% / 引用标注率 100% / 引文 27 条全部可追溯；无记忆全部 0%。
+口径与诚实边界见 [docs/02-对比结果报告.md](docs/02-对比结果报告.md)。
+
+### 真实服务实测约束与踩坑（答辩硬料）
+
+- **按 `user_id` 语义去重**（与 `app_id` 无关）：同一 user_id 语义相近的新写入会被合并进旧记录，槽位饱和后直接丢弃。
+  演示用干净命名空间 `t7-mem-v7-core` / `t7-mem-v7-private-{agent}`，可用 `T7_SHARED_USER` / `T7_PRIVATE_PREFIX` 覆盖重灌；
+  已用尽 `t7-shared`、`t7-team-core`、`t7-mem-core`、`t7-mem-v2-core`、`v3`–`v6`（v5 把 `out_of_scope` 并进 handoff、v6 把 `success_metrics` 并进 `positioning`、v7 首次 `schedule` 被并掉后补写）。
+- **一次写入拆成多条 fact**：同一 `write_id` 会在检索里出现多次 → `read_handoff` 按 `write_id` 去重 + 同方向只留最新；`search_core` 按 `write_id` 去重。
+- **偶发静默丢弃写入**：返回 success 但查不到 → `_add_verified` 落库确认 + 最多 4 次重试，失败记 `unverified_writes`。
+- **语义检索对疑问词敏感**：整句「用户痛点是什么？」召回不到 `pain_point` → 拆子句、剥疑问词；再进一步改成**锚词优先 + 锚词补检**（`_anchor_facts` + `_select_core`），引文从 105 条收敛到 27 条且零噪声。
+- **语义分/正文波动**：同一子句两次检索 top1 可能不同；服务端会改写正文（排期「14 天」→ 按周表述）→ 选条靠锚词锁定，评测关键词按库内真实正文核验。
+- **服务端改写正文**（「14 天」→「14天」，甚至改成按周表述）→ 评测关键词两边去空白再比；`q-schedule` 的 live 关键词按 v7 库内正文用「4 周 / 上线」。
+- 完整 8 条见 [docs/06-真实服务踩坑记录.md](docs/06-真实服务踩坑记录.md)。
+
+### 答辩交付物（docs/）
+
+| 交付物 | 文件 |
+|---|---|
+| 预置历史说明 | [docs/01-预置历史说明.md](docs/01-预置历史说明.md) |
+| 对比结果报告 | [docs/02-对比结果报告.md](docs/02-对比结果报告.md)（原始：`web/eval_report.md`） |
+| 一页纸「记忆说明卡」 | [docs/03-记忆说明卡.md](docs/03-记忆说明卡.md) |
+| 10 分钟演示讲稿 / 视频分镜 | [docs/04-10分钟演示讲稿.md](docs/04-10分钟演示讲稿.md) |
+| 一键演示命令 | [docs/05-一键演示命令.md](docs/05-一键演示命令.md) |
+| 真实服务踩坑记录 | [docs/06-真实服务踩坑记录.md](docs/06-真实服务踩坑记录.md) |
 
 ## 约定
 

@@ -1,0 +1,716 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T7 · Agent 记忆网络 · 记忆接力演示</title>
+<style>
+  :root {
+    --bg: #f4f5fa;
+    --card: #ffffff;
+    --ink: #1c1f2b;
+    --muted: #6b7280;
+    --line: #e4e7ef;
+    --accent: #4338ca;
+    --accent-soft: #eef0ff;
+    --teal: #0d9488;
+    --amber: #b45309;
+    --rose: #be123c;
+    --green: #15803d;
+    --purple: #7c3aed;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  header.top {
+    background: linear-gradient(120deg, #1e1b4b 0%, #312e81 55%, #4338ca 100%);
+    color: #fff;
+    padding: 26px 36px 22px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 20px;
+    flex-wrap: wrap;
+  }
+  header.top h1 { font-size: 24px; margin: 0 0 4px; letter-spacing: .3px; }
+  header.top .sub { color: #c7d2fe; font-size: 13px; }
+  .badges { display: flex; gap: 10px; flex-wrap: wrap; }
+  .badge {
+    padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.28); color: #fff;
+    white-space: nowrap;
+  }
+  .badge.warn { background: #b45309; border-color: #d97706; }
+  .badge.ok { background: #15803d; border-color: #22c55e; }
+  .badge.off { background: #475569; border-color: #94a3b8; }
+  .badge.live { background: #7c3aed; border-color: #a78bfa; }
+  .declaration {
+    margin: 0; padding: 11px 36px; background: #fffbeb; border-bottom: 1px solid #fde68a;
+    color: #78350f; font-size: 12.5px;
+  }
+  main { max-width: 1280px; margin: 0 auto; padding: 22px 24px 60px; display: grid; gap: 18px; }
+  .grid { display: grid; grid-template-columns: 1.5fr 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--card); border-radius: 14px; padding: 18px 20px;
+    box-shadow: 0 1px 2px rgba(16,24,40,.05), 0 6px 18px rgba(16,24,40,.05);
+    border: 1px solid var(--line);
+  }
+  .card h2 { margin: 0 0 4px; font-size: 16px; }
+  .card .hint { color: var(--muted); font-size: 12.5px; margin: 0 0 12px; }
+
+  /* 网络图 */
+  #network { width: 100%; height: auto; display: block; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 8px; color: var(--muted); font-size: 12px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+
+  /* 统计 */
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 12px; }
+  .stat { background: #f8f9fc; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .stat .n { font-size: 22px; font-weight: 700; line-height: 1.2; }
+  .stat .l { font-size: 12px; color: var(--muted); }
+  .stat.red .n { color: var(--rose); }
+  .stat.green .n { color: var(--green); }
+  .capbar { height: 10px; border-radius: 999px; background: #e9ecf5; overflow: hidden; margin: 6px 0 4px; }
+  .capbar > i { display: block; height: 100%; background: linear-gradient(90deg, #6366f1, #4338ca); border-radius: 999px; }
+  .capnote { font-size: 12px; color: var(--muted); margin-bottom: 12px; }
+
+  .facts { display: grid; gap: 8px; max-height: 330px; overflow: auto; padding-right: 4px; }
+  .fact {
+    border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: #fcfcfe;
+  }
+  .fact .top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .fact code { font-size: 11.5px; background: #eef0ff; color: #3730a3; padding: 1px 6px; border-radius: 5px; }
+  .fact .claim { font-weight: 600; margin: 2px 0 0; }
+  .fact .src { color: var(--muted); font-size: 12px; }
+  .tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; font-weight: 600; }
+  .tag.active { background: #e0f2fe; color: #075985; }
+  .tag.conflict { background: #fee2e2; color: #b91c1c; }
+  .tag.resolved { background: #dcfce7; color: #166534; }
+  .tag.preset { background: #f3e8ff; color: #6b21a8; }
+  .tag.live { background: #ffedd5; color: #9a3412; }
+
+  /* 时间线 */
+  .steps { display: grid; gap: 8px; margin-bottom: 14px; }
+  .step {
+    display: flex; align-items: center; gap: 12px; padding: 10px 14px;
+    border: 1px solid var(--line); border-radius: 10px; cursor: pointer; background: #fcfcfe;
+    transition: all .12s ease;
+  }
+  .step:hover { border-color: #c7d2fe; background: #f7f8ff; }
+  .step.on { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 2px rgba(67,56,202,.12); }
+  .step .idx {
+    width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center;
+    font-size: 11px; font-weight: 700; color: #fff; flex: none;
+  }
+  .step .t { font-weight: 600; }
+  .step .phase { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .detail { border: 1px solid var(--line); border-radius: 12px; background: #fbfbfe; padding: 16px 18px; }
+  .detail h3 { margin: 0 0 8px; font-size: 15px; }
+  .detail .answer { white-space: pre-line; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .detail .section-label { font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: .5px; margin: 14px 0 6px; text-transform: uppercase; }
+  .cites { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px; }
+  .cite { border: 1px solid #dbe0f0; border-left: 3px solid var(--accent); border-radius: 8px; padding: 8px 10px; background: #fff; }
+  .cite .k { font-size: 12px; font-weight: 700; color: #3730a3; }
+  .cite .v { font-size: 12.5px; }
+  .cite .s { font-size: 11.5px; color: var(--muted); }
+  .cite.handoff { border-left-color: var(--amber); }
+  .cite.private { border-left-color: var(--teal); }
+  .kv { display: grid; grid-template-columns: 110px 1fr; gap: 4px 12px; font-size: 13px; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; }
+  .packet-grid { display: grid; gap: 8px; }
+  .pf { display: grid; grid-template-columns: 128px 1fr; gap: 10px; padding: 8px 10px; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+  .pf b { font-size: 12.5px; color: #3730a3; }
+  .pf ul { margin: 0; padding-left: 18px; }
+  .pf li { margin: 1px 0; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 800px) { .cols { grid-template-columns: 1fr; } }
+  .pane { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: #fff; }
+  .pane h4 { margin: 0 0 6px; font-size: 13px; }
+  .pane.with { border-top: 3px solid var(--green); }
+  .pane.without { border-top: 3px solid #94a3b8; }
+  .pane .answer { border: none; padding: 0; background: transparent; }
+
+  /* 冲突 */
+  .conflict-claims { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 10px 0; }
+  @media (max-width: 800px) { .conflict-claims { grid-template-columns: 1fr; } }
+  .claim {
+    border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; background: #fff;
+    position: relative;
+  }
+  .claim .who { font-size: 12px; color: var(--muted); }
+  .claim .val { font-size: 28px; font-weight: 800; margin: 4px 0 2px; }
+  .claim .why { font-size: 12.5px; color: var(--muted); }
+  .claim.win { border-color: #22c55e; background: #f0fdf4; }
+  .claim.lose { opacity: .72; background: #f8fafc; }
+  .claim .ribbon {
+    position: absolute; top: 10px; right: 10px; font-size: 11px; font-weight: 700;
+    padding: 2px 8px; border-radius: 999px;
+  }
+  .claim.win .ribbon { background: #15803d; color: #fff; }
+  .claim.lose .ribbon { background: #e2e8f0; color: #475569; }
+  .verdict {
+    border: 1px solid #bbf7d0; background: #f0fdf4; border-radius: 10px; padding: 12px 14px;
+  }
+  .verdict b { color: #166534; }
+  .verdict .reason { font-size: 13px; margin-top: 4px; }
+
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+  .pill.offline { background: #e2e8f0; color: #334155; }
+  .pill.llm { background: #ede9fe; color: #5b21b6; }
+  .muted { color: var(--muted); }
+  /* 对比评测面板 */
+  .eval-note { font-size: 12.5px; color: var(--muted); margin: 0 0 10px; }
+  .eval-metrics { display: grid; gap: 6px; }
+  .eval-head, .eval-row { display: grid; grid-template-columns: 250px 1fr 1fr; gap: 12px; align-items: center; }
+  .eval-head { font-size: 12px; color: var(--muted); font-weight: 700; padding: 0 2px; }
+  .eval-row { padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px; background: #fcfcfe; }
+  .eval-row .m { font-size: 12.5px; font-weight: 600; }
+  .eval-row .v { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+  .eval-row .v b { width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
+  .eval-row .v .bar { flex: 1; height: 8px; border-radius: 999px; background: #e9ecf5; overflow: hidden; }
+  .eval-row .v .bar > i { display: block; height: 100%; background: linear-gradient(90deg, #4ade80, #15803d); border-radius: 999px; }
+  .eval-row .v .bar.off > i { background: #cbd5e1; }
+  .eval-row .v.zero b { color: var(--muted); font-weight: 600; }
+  .eval-row .v:not(.zero) b { color: var(--green); }
+  @media (max-width: 800px) { .eval-head, .eval-row { grid-template-columns: 1fr; gap: 4px; } .eval-head { display: none; } }
+  .eval-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+  .eval-table th, .eval-table td { border-bottom: 1px solid var(--line); padding: 5px 6px; text-align: left; vertical-align: top; }
+  .eval-table th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+  .eval-table td.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .eval-table tr.ok td.num { color: var(--green); }
+  .eval-table tr.bad td.num { color: var(--rose); }
+  details.eval-detail { margin-top: 10px; }
+  details.eval-detail summary { cursor: pointer; font-size: 12.5px; color: var(--accent); font-weight: 600; }
+  footer { text-align: center; color: var(--muted); font-size: 12px; padding: 8px 0 0; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>T7 · Agent 记忆网络</h1>
+    <div class="sub">MemoraX 记忆黑客松 · 调研 → 产品 → 写作 三个 Agent 靠记忆接力 · 冲突裁决现场演示</div>
+  </div>
+  <div class="badges" id="badges"></div>
+</header>
+<div class="declaration" id="declaration">正在读取 trace … 如果长时间无内容，请先运行 <code>python scripts/demo_chain.py --dry-run</code> 生成 <code>web/trace.json</code>。</div>
+
+<main>
+  <section class="grid">
+    <div class="card">
+      <h2>记忆网络：谁写、谁读、谁继承</h2>
+      <p class="hint">共享核心所有 Agent 可读；私有草稿只有本人能读；交接包只给接手方；冲突在账本里并排保留。</p>
+      <svg id="network" viewBox="0 0 760 440" role="img" aria-label="记忆网络图"></svg>
+      <div class="legend">
+        <span><i style="background:#4338ca"></i>共享核心记忆</span>
+        <span><i style="background:#0d9488"></i>调研 Agent</span>
+        <span><i style="background:#b45309"></i>产品 Agent</span>
+        <span><i style="background:#7c3aed"></i>写作 Agent</span>
+        <span><i style="background:#cbd5e1"></i>私有域（仅本人）</span>
+        <span><i style="background:#be123c"></i>冲突</span>
+        <span><i style="background:#15803d"></i>已裁决</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>账本概览</h2>
+      <p class="hint">MemoraX 没有删除/更新接口，冲突、裁决、遗忘、容量全部记在本地账本，检索时过滤。</p>
+      <div class="stats" id="stats"></div>
+      <div class="capbar"><i id="capfill" style="width:0%"></i></div>
+      <div class="capnote" id="capnote"></div>
+      <div class="facts" id="facts"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>演示路径：交接 → 冲突 → 裁决 → 结果变化 → 有/无记忆对照</h2>
+    <p class="hint">点任一环节查看详情。每一步都来自本脚本对 <code>MemoryStore</code> / <code>MemoryAgent</code> 的真实调用，不是写死的假数据。</p>
+    <div class="steps" id="steps"></div>
+    <div class="detail" id="detail"></div>
+  </section>
+
+  <section class="card" id="conflict-section">
+    <h2>冲突裁决台</h2>
+    <p class="hint">同一事实（budget）出现两种说法：两边说法与出处并排保留，不合并；裁决后写成一条带 <code>supersedes</code> 的新记忆。</p>
+    <div id="conflict"></div>
+  </section>
+
+  <section class="card" id="eval-section">
+    <h2>有记忆 vs 无记忆 · 对比评测（同一批问题，两种条件各问一次）</h2>
+    <p class="eval-note">数据来自 <code>scripts/eval_memory.py</code> 的真实输出（<code>web/eval_report.json</code>）：15 题覆盖调研 / 产品 / 写作，回答引擎固定为离线规则编排，指标衡量「记忆检索 + 引用链路」，不是大模型生成质量。</p>
+    <div id="eval"><p class="muted">正在读取 eval_report … 如果长时间无内容，请运行 <code>python scripts/eval_memory.py</code>（或 <code>--dry-run</code> 生成离线版）。</p></div>
+  </section>
+
+  <footer>离线回放页面 · 数据来自 web/trace.json · 预置历史为演示剧本数据（origin=preset:demo-history-v1），现场步骤为脚本实时写入</footer>
+</main>
+
+<script src="trace.js"></script>
+<script src="eval_report.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var TYPE_COLORS = {
+    ask: "#4338ca", handoff: "#b45309", conflict: "#be123c",
+    resolve: "#15803d", retrieval: "#0f766e", contrast: "#475569"
+  };
+  var TYPE_LABEL = {
+    ask: "带记忆回答", handoff: "交接包", conflict: "冲突", resolve: "裁决",
+    retrieval: "裁决后检索", contrast: "有/无记忆对照"
+  };
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+    });
+  }
+  function el(id) { return document.getElementById(id); }
+
+  function boot(trace) {
+    if (!trace || !trace.steps) {
+      el("declaration").textContent = "trace 内容为空：请先运行 python scripts/demo_chain.py --dry-run";
+      return;
+    }
+    var meta = trace.meta || {};
+    renderHeader(meta);
+    renderNetwork(trace.network || {}, trace);
+    renderLedger(trace);
+    renderSteps(trace);
+    renderConflict(trace);
+  }
+
+  function renderHeader(meta) {
+    var b = [];
+    b.push('<span class="badge ' + (meta.mode === "live" ? "ok" : "warn") + '">' +
+      (meta.mode === "live" ? "LIVE · 真实 MemoraX" : "DRY-RUN · 离线假服务") + "</span>");
+    b.push('<span class="badge ' + (meta.engine === "llm" ? "live" : "off") + '">' +
+      (meta.engine === "llm" ? "回答引擎：大模型" : "回答引擎：离线规则编排") + "</span>");
+    b.push('<span class="badge">app_id: ' + esc(meta.app_id || "-") + "</span>");
+    el("badges").innerHTML = b.join("");
+    el("declaration").innerHTML = "<b>声明：</b>" + esc(meta.declared || "") +
+      "　｜　生成时间 " + esc((meta.generated_at || "").replace("T", " ").slice(0, 19)) + " UTC";
+  }
+
+  /* ---------------- 记忆网络 SVG ---------------- */
+  function renderNetwork(net, trace) {
+    var facts = net.facts || [];
+    var agents = net.agents || [];
+    var w = 760, parts = [];
+
+    // 共享核心框
+    var bx = 170, by = 8, bw = 420, bh = 158;
+    parts.push('<rect x="' + bx + '" y="' + by + '" width="' + bw + '" height="' + bh +
+      '" rx="14" fill="#eef0ff" stroke="#4338ca" stroke-width="1.5"/>');
+    parts.push('<text x="' + (bx + 16) + '" y="' + (by + 24) +
+      '" font-size="13.5" font-weight="700" fill="#312e81">共享核心记忆 · core</text>');
+    parts.push('<text x="' + (bx + bw - 14) + '" y="' + (by + 24) + '" font-size="11" fill="#6366f1" text-anchor="end">所有 Agent 可读</text>');
+
+    // 事实 chips（最多 8 条，冲突/裁决优先显示）
+    var sorted = facts.slice().sort(function (a, b) {
+      var rank = { conflict: 0, resolved: 1, active: 2 };
+      return (rank[a.status] == null ? 9 : rank[a.status]) - (rank[b.status] == null ? 9 : rank[b.status]);
+    }).slice(0, 8);
+    sorted.forEach(function (f, i) {
+      var col = i % 2, row = Math.floor(i / 2);
+      var cx = bx + 14 + col * 200, cy = by + 36 + row * 28;
+      var fill = f.status === "conflict" ? "#fee2e2" : (f.status === "resolved" ? "#dcfce7" : "#ffffff");
+      var stroke = f.status === "conflict" ? "#be123c" : (f.status === "resolved" ? "#15803d" : "#c7d2fe");
+      // 中文按 10.5px 约 10.5px 宽、英文约 6px 宽估宽，超宽才截断
+      var key = f.fact_key || "";
+      var claim = f.claim || "";
+      var budget = 188 - 16 - key.length * 6 - 8;
+      var maxChars = Math.max(4, Math.floor(budget / 10.5));
+      var label = key + "· " + claim;
+      if (claim.length > maxChars) label = key + "· " + claim.slice(0, maxChars - 1) + "…";
+      parts.push('<g><title>' + esc(key + "：" + claim) + '</title>' +
+        '<rect x="' + cx + '" y="' + cy + '" width="188" height="22" rx="6" fill="' +
+        fill + '" stroke="' + stroke + '" stroke-width="1"/>' +
+        '<text x="' + (cx + 8) + '" y="' + (cy + 15) + '" font-size="10.5" fill="#1e1b4b">' +
+        esc(label) + '</text></g>');
+    });
+    if (facts.length > 8) {
+      parts.push('<text x="' + (bx + bw - 12) + '" y="' + (by + bh - 6) +
+        '" font-size="10" fill="#6366f1" text-anchor="end">共 ' + facts.length + ' 条事实</text>');
+    }
+
+    // Agent 节点
+    var agentDefs = [
+      { id: "researcher", x: 20, color: "#0d9488", soft: "#ccfbf1" },
+      { id: "pm", x: 295, color: "#b45309", soft: "#fef3c7" },
+      { id: "writer", x: 570, color: "#7c3aed", soft: "#ede9fe" }
+    ];
+    var ay = 258, aw = 170, ah = 66;
+    agentDefs.forEach(function (d) {
+      var a = agents.filter(function (x) { return x.id === d.id; })[0] || { name: d.id, role: "" };
+      // core → agent 读箭头
+      var sx = d.x + aw / 2, sy = ay, tx = sx, ty = by + bh;
+      parts.push('<line x1="' + tx + '" y1="' + ty + '" x2="' + sx + '" y2="' + sy +
+        '" stroke="#818cf8" stroke-width="1.5" stroke-dasharray="4 4"/>');
+      parts.push('<text x="' + (sx + 6) + '" y="' + ((ay + by + bh) / 2 + 4) +
+        '" font-size="10" fill="#6366f1">读</text>');
+      // agent 框
+      parts.push('<rect x="' + d.x + '" y="' + ay + '" width="' + aw + '" height="' + ah +
+        '" rx="12" fill="' + d.soft + '" stroke="' + d.color + '" stroke-width="1.5"/>');
+      parts.push('<text x="' + (d.x + aw / 2) + '" y="' + (ay + 26) + '" font-size="13.5" font-weight="700" fill="' +
+        d.color + '" text-anchor="middle">' + esc(a.name) + '</text>');
+      parts.push('<text x="' + (d.x + aw / 2) + '" y="' + (ay + 47) + '" font-size="10.5" fill="#475569" text-anchor="middle">' +
+        (d.id === "pm" ? "决策 + 冲突裁决者" : (d.id === "researcher" ? "访谈事实 / 私有草稿" : "立项书 / 标注来源")) + '</text>');
+      // 私有域
+      var py = ay + ah + 24, ph = 40;
+      parts.push('<rect x="' + d.x + '" y="' + py + '" width="' + aw + '" height="' + ph +
+        '" rx="9" fill="#f8fafc" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4 3"/>');
+      parts.push('<text x="' + (d.x + aw / 2) + '" y="' + (py + 17) + '" font-size="10.5" fill="#475569" text-anchor="middle">🔒 私有草稿 · 仅 ' + d.id + '</text>');
+      parts.push('<text x="' + (d.x + aw / 2) + '" y="' + (py + 31) + '" font-size="10" fill="#94a3b8" text-anchor="middle">user_id 隔离，别人读不到</text>');
+      parts.push('<line x1="' + (d.x + aw / 2) + '" y1="' + (ay + ah) + '" x2="' + (d.x + aw / 2) + '" y2="' + (py) +
+        '" stroke="#94a3b8" stroke-width="1"/>');
+    });
+
+    // 交接箭头 researcher → pm, pm → writer
+    function arrow(x1, x2, y, label, color) {
+      parts.push('<defs><marker id="ah-' + x1 + '" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">' +
+        '<path d="M0,0 L8,4 L0,8 z" fill="' + color + '"/></marker></defs>');
+      parts.push('<line x1="' + x1 + '" y1="' + y + '" x2="' + (x2 - 2) + '" y2="' + y +
+        '" stroke="' + color + '" stroke-width="2" marker-end="url(#ah-' + x1 + ')"/>');
+      parts.push('<text x="' + ((x1 + x2) / 2) + '" y="' + (y - 8) + '" font-size="10.5" font-weight="700" fill="' +
+        color + '" text-anchor="middle">' + label + '</text>');
+    }
+    arrow(190, 295, 291, "交接包 →", "#b45309");
+    arrow(465, 570, 291, "交接包 →", "#b45309");
+
+    // 账本（冲突裁决）标记，挂在共享核心下方
+    var openC = facts.filter(function (f) { return f.status === "conflict"; }).length;
+    parts.push('<rect x="' + (bx + bw + 12) + '" y="' + by + '" width="140" height="' + bh +
+      '" rx="12" fill="#fff7ed" stroke="#f59e0b" stroke-width="1.2"/>');
+    parts.push('<text x="' + (bx + bw + 22) + '" y="' + (by + 24) + '" font-size="12" font-weight="700" fill="#92400e">冲突账本</text>');
+    parts.push('<text x="' + (bx + bw + 22) + '" y="' + (by + 46) + '" font-size="10.5" fill="#78350f">本地 JSON 账本</text>');
+    parts.push('<text x="' + (bx + bw + 22) + '" y="' + (by + 62) + '" font-size="10.5" fill="#78350f">未决冲突：' + openC + ' 条</text>');
+    parts.push('<text x="' + (bx + bw + 22) + '" y="' + (by + 78) + '" font-size="10.5" fill="#78350f">裁决写回 supersedes</text>');
+    parts.push('<text x="' + (bx + bw + 22) + '" y="' + (by + 98) + '" font-size="10.5" fill="#78350f">遗忘 / 容量 = 软删除</text>');
+    parts.push('<text x="' + (bx + bw + 22) + '" y="' + (by + 114) + '" font-size="10.5" fill="#78350f">检索时统一过滤</text>');
+
+    // 左侧预置声明
+    parts.push('<rect x="12" y="' + by + '" width="142" height="' + bh +
+      '" rx="12" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.2"/>');
+    parts.push('<text x="22" y="' + (by + 24) + '" font-size="12" font-weight="700" fill="#5b21b6">预置历史声明</text>');
+    parts.push('<text x="22" y="' + (by + 46) + '" font-size="10.5" fill="#6d28d9">演示剧本数据</text>');
+    parts.push('<text x="22" y="' + (by + 62) + '" font-size="10.5" fill="#6d28d9">origin=preset:</text>');
+    parts.push('<text x="22" y="' + (by + 78) + '" font-size="10.5" fill="#6d28d9">demo-history-v1</text>');
+    parts.push('<text x="22" y="' + (by + 98) + '" font-size="10.5" fill="#6d28d9">21 天 16 事实</text>');
+    parts.push('<text x="22" y="' + (by + 114) + '" font-size="10.5" fill="#6d28d9">2 交接 4 私有</text>');
+
+    el("network").innerHTML = parts.join("");
+  }
+
+  /* ---------------- 账本概览 ---------------- */
+  function renderLedger(trace) {
+    var s = (trace.snapshot && trace.snapshot.summary) || (trace.network && trace.network.summary) || {};
+    var items = [
+      { n: s.facts_count, l: "可见核心事实", cls: "" },
+      { n: s.open_conflicts, l: "未决冲突", cls: s.open_conflicts ? "red" : "" },
+      { n: s.resolved_conflicts, l: "已裁决冲突", cls: s.resolved_conflicts ? "green" : "" },
+      { n: s.archived_count, l: "已遗忘 / 淘汰", cls: "" },
+      { n: s.seeded_count, l: "预置声明条数", cls: "" },
+      { n: s.capacity, l: "容量上限", cls: "" }
+    ];
+    el("stats").innerHTML = items.map(function (i) {
+      return '<div class="stat ' + i.cls + '"><div class="n">' + esc(i.n) + '</div><div class="l">' + i.l + "</div></div>";
+    }).join("");
+    var pct = s.capacity ? Math.round((s.facts_count / s.capacity) * 100) : 0;
+    el("capfill").style.width = Math.min(100, pct) + "%";
+    el("capnote").textContent = "容量 " + s.facts_count + " / " + s.capacity + "（" + pct + "%），超限时淘汰最旧的事实（软删除，检索时过滤）。";
+
+    var facts = (trace.network && trace.network.facts) || [];
+    el("facts").innerHTML = facts.slice().reverse().map(function (f) {
+      var tags = '<span class="tag ' + f.status + '">' +
+        (f.status === "conflict" ? "冲突" : (f.status === "resolved" ? "已裁决" : "生效")) + "</span>";
+      if (f.preset) tags += '<span class="tag preset">预置</span>';
+      if (f.status === "resolved") tags += '<span class="tag live">裁决</span>';
+      var extra = "";
+      if (f.status === "resolved" && f.resolver) {
+        extra = '<div class="src">裁决人：' + esc(f.resolver) + "　理由：" + esc(f.reason || "") + "</div>";
+      }
+      return '<div class="fact"><div class="top"><code>' + esc(f.fact_key || "-") + "</code>" + tags +
+        '</div><div class="claim">' + esc(f.claim == null ? "" : f.claim) + "</div>" +
+        '<div class="src">出处：' + esc(f.source || "未注明") + "　·　记录者：" + esc(f.agent_id || "未注明") +
+        "　·　" + esc(String(f.written_at || "").replace("T", " ").slice(0, 16)) + "</div>" + extra + "</div>";
+    }).join("");
+  }
+
+  /* ---------------- 步骤时间线 ---------------- */
+  function renderSteps(trace) {
+    var steps = trace.steps || [];
+    el("steps").innerHTML = steps.map(function (s, i) {
+      var color = TYPE_COLORS[s.type] || "#4338ca";
+      return '<div class="step" data-i="' + i + '">' +
+        '<span class="idx" style="background:' + color + '">' + (i + 1) + "</span>" +
+        '<span class="t">' + esc(s.title) + "</span>" +
+        '<span class="phase">' + esc(TYPE_LABEL[s.type] || s.type) + " · " + esc(s.phase || "") + "</span></div>";
+    }).join("");
+    var nodes = el("steps").querySelectorAll(".step");
+    nodes.forEach(function (n) {
+      n.addEventListener("click", function () { selectStep(trace, +n.getAttribute("data-i"), nodes); });
+    });
+    if (steps.length) selectStep(trace, 0, nodes);
+  }
+
+  function selectStep(trace, i, nodes) {
+    nodes.forEach(function (n) { n.classList.toggle("on", +n.getAttribute("data-i") === i); });
+    var s = trace.steps[i];
+    var html = "<h3>" + esc(s.title) + "</h3>";
+    if (s.type === "ask" || s.type === "contrast") {
+      html += renderAsk(s);
+    } else if (s.type === "handoff") {
+      html += renderHandoff(s);
+    } else if (s.type === "conflict") {
+      html += renderConflictStep(s);
+    } else if (s.type === "resolve") {
+      html += renderResolveStep(s);
+    } else if (s.type === "retrieval") {
+      html += renderRetrieval(s);
+    }
+    el("detail").innerHTML = html;
+  }
+
+  function enginePill(engine) {
+    return '<span class="pill ' + (engine === "llm" ? "llm" : "offline") + '">' +
+      (engine === "llm" ? "大模型生成" : "离线规则编排（非大模型）") + "</span>";
+  }
+
+  function renderCites(cites) {
+    if (!cites || !cites.length) return '<p class="muted">没有检索到可引用的记忆。</p>';
+    // 交接包正文很长（7 个字段），引用卡片里只显示摘要行，全文放 title 提示
+    function shortText(c) {
+      var t = c.display || c.claim || c.text || "";
+      if (c.domain === "handoff") {
+        var m = String(t).match(/任务：([^\n]*)/);
+        t = m ? "交接包 · 任务：" + m[1] : t;
+      }
+      if (t.length > 90) t = t.slice(0, 88) + "…";
+      return t;
+    }
+    return '<div class="cites">' + cites.map(function (c) {
+      var dom = c.domain === "handoff" ? "交接包" : (c.domain === "private" ? "私有" : (c.fact_key ? "核心" : "记忆"));
+      var k = c.fact_key ? "[" + esc(c.fact_key) + "]" : "[" + dom + "]";
+      var preset = c.preset ? ' <span class="tag preset">预置</span>' : "";
+      var res = c.resolution ? ' <span class="tag live">裁决</span>' : "";
+      var who = c.domain === "handoff"
+        ? "来自交接包 · 仅接手方可读"
+        : (c.domain === "private" ? "私有草稿 · 仅本人可读" : "出处：" + (c.source || "未注明") + " · " + (c.agent_id || "未注明"));
+      return '<div class="cite ' + esc(c.domain) + '" title="' + esc(c.display || c.claim || c.text || "") + '">' +
+        '<div class="k">' + k + preset + res + "</div>" +
+        '<div class="v">' + esc(shortText(c)) + "</div>" +
+        '<div class="s">' + esc(dom) + " · " + esc(who) + "</div></div>";
+    }).join("") + "</div>";
+  }
+
+  function renderAsk(s) {
+    var html = "";
+    if (s.type === "contrast") {
+      html += '<div class="section-label">问题</div><div class="answer">' + esc(s.question) + "</div>";
+      html += '<div class="cols" style="margin-top:12px">';
+      html += '<div class="pane with"><h4>✔ 有记忆 ' + enginePill(s.with_memory.engine) + "</h4>" +
+        '<div class="answer">' + esc(s.with_memory.answer) + "</div>" +
+        '<div class="section-label">引用</div>' + renderCites(s.with_memory.citations) + "</div>";
+      html += '<div class="pane without"><h4>✘ 无记忆（拿掉 MemoraX）</h4>' +
+        '<div class="answer">' + esc(s.without_memory.answer) + "</div>" +
+        '<div class="mine muted" style="margin-top:8px">没有可引用的记忆：0 条。</div></div>';
+      html += "</div>";
+      return html;
+    }
+    html += '<div class="section-label">问题</div><div class="answer">' + esc(s.question) + "</div>";
+    html += '<div class="section-label">回答 ' + enginePill(s.engine) + "</div>";
+    html += '<div class="answer" style="margin-top:6px">' + esc(s.answer) + "</div>";
+    if (s.inherited_handoff && s.handoff_packet) {
+      html += '<div class="section-label">继承的交接包（第一句就体现继承）</div>' + renderPacket(s.handoff_packet);
+    }
+    html += '<div class="section-label">引用溯源（' + (s.citations || []).length + " 条，可点回记忆编号）</div>";
+    html += renderCites(s.citations);
+    if (s.private_notes && s.private_notes.length) {
+      html += '<div class="section-label">私有草稿（' + s.private_notes.length + ' 条，仅本人可见，不计入引用）</div>';
+      html += renderCites(s.private_notes);
+    }
+    if (s.evidence && s.evidence.length) {
+      html += '<div class="section-label">选条依据（按问句子句逐条挑证据，score = 词法精度 + 0.1×语义分）</div>';
+      html += '<div class="cites">' + s.evidence.map(function (e) {
+        return '<div class="cite' + (e.fact_key ? "" : " private") + '">' +
+          '<div class="k">' + (e.fact_key ? "[" + esc(e.fact_key) + "]" : "[交接包/私有]") + "</div>" +
+          '<div class="v">子句：' + esc(e.clause || "—") + "</div>" +
+          '<div class="s">score ' + esc(String(e.score)) + " · 语义 " + esc(String(e.semantic)) +
+          " · 词法精度 " + esc(String(e.precision)) + " · 作者 " + esc(String(e.agent_id || "—")) + "</div></div>";
+      }).join("") + "</div>";
+    }
+    return html;
+  }
+
+  function renderPacket(p) {
+    var names = {
+      task: "任务", confirmed_facts: "已确认事实", key_decisions: "关键决策及理由",
+      open_questions: "未决问题", next_steps: "下一步", cited_memory_ids: "引用记忆编号", dont_repeat: "不要重复做"
+    };
+    return '<div class="packet-grid">' + Object.keys(names).map(function (k) {
+      var v = p[k];
+      var body;
+      if (Array.isArray(v)) {
+        body = v.length ? "<ul>" + v.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" : '<span class="muted">无</span>';
+      } else {
+        body = v ? esc(v) : '<span class="muted">无</span>';
+      }
+      return '<div class="pf"><b>' + names[k] + "</b><div>" + body + "</div></div>";
+    }).join("") + "</div>";
+  }
+
+  function renderHandoff(s) {
+    var p = s.packet || {};
+    var html = '<p class="muted">交接包只传 3–5 条核心记忆 + 7 个固定字段，不复制聊天原文：' +
+      esc(s.from) + " → " + esc(s.to) + "　（write_handoff 已写入并等 MemoraX 确认成功）</p>";
+    html += renderPacket(p);
+    html += '<div class="section-label">压缩了 ' + ((p.cited_memory_ids || []).length) + " 条核心记忆（编号可回查）</div>";
+    html += '<div class="cites">' + (p.cited_memory_ids || []).map(function (k) {
+      return '<div class="cite handoff"><div class="k">[' + esc(k) + "]</div></div>";
+    }).join("") + "</div>";
+    return html;
+  }
+
+  function claimCard(c, win) {
+    var cls = win === true ? "win" : (win === false ? "lose" : "");
+    var ribbon = win === true ? '<span class="ribbon">采纳</span>' : (win === false ? '<span class="ribbon">被取代</span>' : "");
+    return '<div class="claim ' + cls + '">' + ribbon +
+      '<div class="who">' + esc(c.agent_id || "未知") + " · 出处：" + esc(c.source || "未注明") +
+      (c.preset ? ' · <span class="tag preset">预置</span>' : "") + "</div>" +
+      '<div class="val">' + esc(c.claim) + "</div>" +
+      '<div class="why">' + (c.fact_key ? "同一事实（" + esc(c.fact_key) + "）" : "同一事实") +
+      "的一种说法，与另一种说法并排保留、不合并。</div></div>";
+  }
+
+  function renderConflictStep(s) {
+    var c = s.conflict || {};
+    var html = '<p class="muted">write_core 自动检出同一 fact_key 的两种说法 → 登记进冲突账本（两边都保留）。' +
+      (s.detected ? " <b>本次检出：是</b>" : " <b>本次未检出</b>") + "</p>";
+    html += '<div class="conflict-claims">' + (c.claims || []).map(function (x) { return claimCard(x, null); }).join("") + "</div>";
+    html += '<div class="section-label">此时检索：「预算 3000 / 8000」都能搜到，两种说法并存，等人裁决</div>';
+    return html;
+  }
+
+  function renderResolveStep(s) {
+    var c = s.conflict || {};
+    var res = c.resolved || {};
+    var html = '<div class="verdict"><b>裁决结果：采纳「' + esc(s.winner) + "」</b>" +
+      '<div class="reason">裁决人：' + esc(s.resolver) + "　理由：" + esc(s.reason) + "</div>" +
+      '<div class="reason">写回一条新记忆，标记 <code>supersedes=' + esc(s.supersedes) + "</code>（task " +
+      esc(s.resolution_task_id || "-") + "）</div></div>";
+    html += '<div class="conflict-claims" style="margin-top:12px">' + (c.claims || []).map(function (x) {
+      var win = x.claim === s.winner;
+      return claimCard(x, win);
+    }).join("") + "</div>";
+    html += '<p class="muted">旧说法不删除（MemoraX 没有删除接口），由账本在检索时屏蔽；裁决结果以新记录写进共享核心记忆。</p>';
+    return html;
+  }
+
+  function renderRetrieval(s) {
+    var hits = s.hits || [];
+    var html = '<p class="muted">裁决后检索「' + esc(s.query) + "」：同一 fact_key 只剩裁决记录，旧说法被账本过滤。</p>";
+    if (!hits.length) return html + '<p class="muted">（没有命中）</p>';
+    html += '<div class="cites">' + hits.map(function (h) {
+      return '<div class="cite core"><div class="k">[' + esc(h.fact_key || h.id) + "]" +
+        (h.resolution ? ' <span class="tag live">裁决记录</span>' : "") +
+        (h.preset ? ' <span class="tag preset">预置</span>' : "") + "</div>" +
+        '<div class="v">' + esc(h.display || h.claim) + "</div>" +
+        '<div class="s">出处：' + esc(h.source || "未注明") + " · " + esc(h.agent_id || "未注明") + "</div></div>";
+    }).join("") + "</div>";
+    return html;
+  }
+
+  /* ---------------- 冲突裁决台 ---------------- */
+  function renderConflict(trace) {
+    var steps = trace.steps || [];
+    var conf = steps.filter(function (s) { return s.type === "conflict"; })[0];
+    var res = steps.filter(function (s) { return s.type === "resolve"; })[0];
+    if (!conf) { el("conflict").innerHTML = '<p class="muted">本次 trace 没有冲突步骤。</p>'; return; }
+    var claims = (conf.conflict && conf.conflict.claims) || [];
+    var winner = res ? res.winner : null;
+    var html = '<div class="conflict-claims">' + claims.map(function (c) {
+      return claimCard(c, winner ? c.claim === winner : null);
+    }).join("") + "</div>";
+    if (res) {
+      html += '<div class="verdict"><b>已裁决：采纳「' + esc(res.winner) + "」</b>" +
+        '<div class="reason">裁决人：' + esc(res.resolver) + "　·　理由：" + esc(res.reason) + "</div>" +
+        '<div class="reason">结果写回：新记忆带 <code>supersedes=' + esc(res.supersedes) +
+        "</code>，旧说法（" + esc(claims.filter(function (c) { return c.claim !== res.winner; }).map(function (c) { return c.claim; }).join(" / ")) + "）被账本屏蔽。</div></div>";
+    } else {
+      html += '<p class="muted">冲突尚未裁决（待裁决状态）。</p>';
+    }
+    el("conflict").innerHTML = html;
+  }
+
+  /* ---------------- 对比评测面板 ---------------- */
+  function renderEval(report) {
+    var s = report && report.summary;
+    if (!s) { el("eval").innerHTML = '<p class="muted">eval_report 内容为空。</p>'; return; }
+    var wm = s.with_memory, wo = s.without_memory;
+    var rows = report.rows || [];
+    var metrics = [
+      { m: "引用率（回答带 citations 的题目占比）", a: wm.citation_rate_pct, b: wo.citation_rate_pct },
+      { m: "出处可追溯率（引文出处非空且可定位）", a: wm.traceable_rate_pct, b: wo.traceable_rate_pct },
+      { m: "事实命中率（期望关键词命中比例，按题平均）", a: wm.fact_hit_rate_pct, b: wo.fact_hit_rate_pct },
+      { m: "全中题占比（该题期望关键词全部命中）", a: wm.all_keywords_hit_pct, b: wo.all_keywords_hit_pct },
+      { m: "引用标注率（回答含 [fact_key] 标注）", a: wm.bracket_citation_rate_pct, b: wo.bracket_citation_rate_pct }
+    ];
+    function bar(v, cls) {
+      var zero = !v;
+      return '<div class="v' + (zero ? " zero" : "") + '"><b>' + esc(v) + '%</b>' +
+        '<div class="bar' + (zero ? " off" : "") + '"><i style="width:' + Math.max(0, Math.min(100, +v || 0)) + '%"></i></div></div>';
+    }
+    var html = '<p class="eval-note"><span class="badge ' + (s.mode === "live" ? "ok" : "warn") +
+      '" style="padding:2px 10px">' + (s.mode === "live" ? "LIVE · 真实 MemoraX" : "DRY-RUN · 离线假服务") +
+      '</span>　app_id: ' + esc(s.app_id || "-") + '　·　回答引擎：' + (s.engine === "llm" ? "大模型" : "离线规则编排") +
+      '　·　题量：' + esc(s.questions) + ' 题</p>';
+    html += '<div class="eval-metrics"><div class="eval-head"><div>指标</div><div>有记忆</div><div>无记忆（拿掉 MemoraX）</div></div>';
+    html += metrics.map(function (x) {
+      return '<div class="eval-row"><div class="m">' + esc(x.m) + "</div>" + bar(x.a) + bar(x.b) + "</div>";
+    }).join("");
+    html += '<div class="eval-row"><div class="m">引文总数 / 可追溯数</div><div class="v"><b>' + esc(wm.total_citations) +
+      " / " + esc(wm.traceable_citations) + '</b></div><div class="v zero"><b>' + esc(wo.total_citations) + " / " +
+      esc(wo.traceable_citations) + "</b></div></div>";
+    html += "</div>";
+
+    html += '<details class="eval-detail"><summary>逐题明细（' + rows.length + ' 题，点开查看）</summary>' +
+      '<table class="eval-table"><thead><tr><th>题号</th><th>Agent</th><th>问题</th>' +
+      "<th>有记忆：命中关键词</th><th>有记忆：引文/可追溯</th><th>无记忆：命中关键词</th></tr></thead><tbody>";
+    html += rows.map(function (r) {
+      var w = r.with_memory || {}, o = r.without_memory || {};
+      var ok = w.all_keywords_hit;
+      return '<tr class="' + (ok ? "ok" : "bad") + '"><td>' + esc(r.id) + "</td><td>" + esc(r.agent) + "</td><td>" +
+        esc(r.question) + '</td><td class="num">' + (w.keywords_hit || []).length + "/" + esc(w.keywords_total) +
+        "（" + esc((w.keywords_hit || []).join(", ") || "无") + '）</td><td class="num">' + esc(w.citations_count) +
+        " / " + esc(w.traceable_citations) + '</td><td class="num">' + (o.keywords_hit || []).length + "/" +
+        esc(w.keywords_total) + "（" + esc((o.keywords_hit || []).join(", ") || "无") + "）</td></tr>";
+    }).join("");
+    html += "</tbody></table></details>";
+    el("eval").innerHTML = html;
+  }
+
+  /* ---------------- 启动：优先 trace.js（file:// 可用），否则 fetch trace.json ---------------- */
+  if (window.__EVAL__) {
+    renderEval(window.__EVAL__);
+  } else if (el("eval")) {
+    fetch("eval_report.json").then(function (r) { return r.json(); }).then(renderEval).catch(function () {
+      el("eval").innerHTML = '<p class="muted">读取 eval_report.json 失败：请运行 <code>python scripts/eval_memory.py</code> 生成（离线回归用 --dry-run）。</p>';
+    });
+  }
+  if (window.__TRACE__) {
+    boot(window.__TRACE__);
+  } else {
+    fetch("trace.json").then(function (r) { return r.json(); }).then(boot).catch(function () {
+      el("declaration").textContent = "读取 trace.json 失败（file:// 下请用 trace.js 或 python scripts/demo_chain.py --serve）。";
+    });
+  }
+})();
+</script>
+</body>
+</html>

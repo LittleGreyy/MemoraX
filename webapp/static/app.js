@@ -587,9 +587,11 @@
           base: sectorAngle(aid, i, list.length, 1.02)
         };
         if (live) {
-          // 现场节点带文字标签：同扇区里都放节点下方、一近一远错开，避免两条新事实的标签叠在一起
+          // 现场节点带文字标签：同扇区里都放节点下方、按 3 级竖排错开（每级 26px，大于字高 + 描边 13.4px）。
+          // 之前只有 2 级（r+16 / r+29，差 13px），两条标签会叠成一团；第 4 步写作扇区有 3 条现场事实，
+          // 2 级不够，所以改成 3 级循环：r+14 / r+40 / r+66。
           var li = liveIdx[owner] = (liveIdx[owner] || 0) + 1;
-          sp.labelDy = (li % 2 === 1) ? (sp.r + 16) : (sp.r + 29);
+          sp.labelDy = sp.r + 14 + 26 * ((li - 1) % 3);
         }
         specs.push(sp);
       });
@@ -695,6 +697,9 @@
     n.dfm = g.querySelector('.dfm');
     n.tail = g.querySelector('.tail');
     n.haloEl = g.querySelector('.halo');
+    n.lblEl = n.label && (n.type === 'fact' || n.type === 'claim') ? g.querySelector('text.lbl') : null;
+    n.lblW = n.lblEl ? (n.lblEl.getComputedTextLength() || n.label.length * 10) : 0;
+    n._ly = null;
     n.ringsEl = n.type === 'agent' ? Array.prototype.slice.call(g.querySelectorAll('.pring')) : null;
     n._tx = n._ty = n._dfm = n._op = n._hov = n._tv = n._rAng = null;
     n.sig = nodeSig(n);
@@ -1278,6 +1283,59 @@
           n.tail.setAttribute('opacity', tv.toFixed(2));
         }
       }
+    }
+    // 标签避让：节点每帧都在动（公转 / 呼吸 / 说法节点从 budget 位置滑到钉扎位），
+    // 固定 labelDy 只能错开静态竖排，实测第 2 步（说法节点滑动时）和第 4 步（写作扇区 3 条现场事实）
+    // 都会叠字。这里每帧做一次屏幕空间包围盒避让：
+    //   · 行星名（固定，order 0）是障碍物，自己不动；
+    //   · 现场事实标签（order 1）只往下让（base → base+72）；
+    //   · 冲突说法大字（order 2）只往上让（base → base-60，不离开吸积盘上沿那圈亮带）；
+    //   · 按 order 排序后逐个处理：只避让「固定 / 排在前面的」，不会两边互推来回抖。
+    // 注意：行星节点的 n.label 是空的（名字由 AGENT_SHORT 渲染），不能用 !ln.label 把它过滤掉。
+    var lab = [];
+    for (var k2 = 0; k2 < items.length; k2++) {
+      var ln = items[k2];
+      if (ln.dying) continue;
+      if (ln.type === 'agent') {
+        // 行星名：局部坐标 y = r + 25 = 57，宽度按 3 个中文字约 30px 估（窄屏字号 11 更窄）
+        lab.push({ n: ln, l: ln.sx - 15, r: ln.sx + 15, y: ln.sy + 57, base: ln.sy + 57, h: 18, fixed: true, order: 0 });
+      } else if (ln.type === 'claim' && ln.label) {
+        // 冲突说法大字：字号 15 + 描边 5，占 ~24px；宽度按 4 位数字约 40px 估
+        var cw = ln.lblW || 40, cy0 = ln.sy - (ln.r + 15);
+        lab.push({ n: ln, l: ln.sx - cw / 2, r: ln.sx + cw / 2, y: cy0, base: cy0, h: 24, dir: -1, min: cy0 - 60, max: cy0, order: 2 });
+      } else if (ln.lblEl && ln.type === 'fact') {
+        var lx = ln.sx - ln.lblW / 2, rx2 = ln.sx + ln.lblW / 2;
+        var ly0 = ln.sy + (ln.labelDy || (ln.r + 16));
+        lab.push({ n: ln, l: lx, r: rx2, y: ly0, base: ly0, h: 15, dir: 1, min: ly0, max: ly0 + 72, order: 1 });
+      }
+    }
+    lab.sort(function (p, q) { return p.order - q.order || p.base - q.base; });
+    var hit = function (a, b) {
+      return b.l < a.r + 6 && a.l < b.r + 6 && Math.abs(b.y - a.y) < (a.h + b.h) / 2 + 2;
+    };
+    for (var a2 = 0; a2 < lab.length; a2++) {
+      var B = lab[a2];
+      if (B.fixed) continue;
+      for (var pass = 0; pass < 6; pass++) {
+        var pushed = false;
+        for (var b2 = 0; b2 < a2; b2++) {
+          var A = lab[b2];
+          if (!hit(A, B)) continue;
+          var need = (A.h + B.h) / 2 + 2;
+          B.y = B.dir > 0 ? (A.y + need) : (A.y - need);
+          pushed = true;
+        }
+        if (!pushed) break;
+        B.y = Math.max(B.min, Math.min(B.max, B.y));
+      }
+      B.y = Math.max(B.min, Math.min(B.max, B.y));
+    }
+    for (var c2 = 0; c2 < lab.length; c2++) {
+      var L = lab[c2];
+      if (L.fixed || !L.n.lblEl) continue;
+      // text 的 y 是节点局部坐标（g 已 translate 到 n.sx/n.sy），写回时减去节点屏幕 y
+      var lyLocal = L.y - L.n.sy;
+      if (L.n._ly !== lyLocal) { L.n._ly = lyLocal; L.n.lblEl.setAttribute('y', lyLocal.toFixed(1)); }
     }
     // 交接弧线：只更新端点变化的那条
     for (var li = 0; li < orbit.links.length; li++) {

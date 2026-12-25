@@ -81,8 +81,6 @@ class PresenterService:
                 self.contract = json.load(f)
         self._lock = threading.RLock()
         self._live_state = self._load_state()
-        self._cached_sig = None
-        self._cached_facts = []
 
     # ---------- 状态存取 ----------
     def _load_state(self):
@@ -101,8 +99,11 @@ class PresenterService:
     def _save_state(self):
         if not self.state_path:
             return
-        with open(self.state_path, "w", encoding="utf-8") as f:
+        # 原子写：先写同目录临时文件再 os.replace，写到一半崩溃不会把现场快照截断
+        tmp = f"{self.state_path}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self._live_state, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, self.state_path)
 
     def _log_event(self, event, **detail):
         if not self.log_path:
@@ -160,13 +161,21 @@ class PresenterService:
                 ],
             }
 
-        # 交接包：账本视图没有「列表」接口，用 16 条核心事实里的关键词 + 预置清单兜底读取
-        # （预置的 2 份交接包一定在库里；1 号 ledger_snapshot 不暴露交接包列表，这里按接手方逐一读）
+        # 交接包：账本视图没有「列表」接口，按接手方逐一读（真实模式下每次读都是一次远端检索，
+        # 同一次 state 构建里同一 (接手方, top_k) 只读一次）
+        handoff_cache = {}
+
+        def read_handoff(to, top_k):
+            key = (to, top_k)
+            if key not in handoff_cache:
+                handoff_cache[key] = store.read_handoff(to, top_k=top_k, latest_per_direction=False)
+            return handoff_cache[key]
+
         handoffs = []
         live_handoffs = self._live_state.get("handoffs", [])
         for h in live_handoffs:
             # 取全部版本（不按方向只留最新），否则同方向的预置交接包会被现场包盖掉
-            hits = store.read_handoff(h["to"], top_k=5, latest_per_direction=False)
+            hits = read_handoff(h["to"], 5)
             # read_handoff 已按 written_at 倒序；现场交接包是最新写入的，取第一条匹配 from 且非预置的即可
             picked = next((hit for hit in hits
                            if self._handoff_from(hit) == h["from"]
@@ -186,7 +195,7 @@ class PresenterService:
             })
         # 预置交接包（seed_history 的 2 份）
         for item in self._preset_handoff_index():
-            hits = store.read_handoff(item["to_agent"], top_k=10, latest_per_direction=False)
+            hits = read_handoff(item["to_agent"], 10)
             # 预置包只认 metadata.origin == PRESET_ORIGIN；同方向的现场交接包 from_agent 相同，
             # 不能按 from_agent 认（否则会把现场包误当预置包，预置原文丢失）
             picked = next((hit for hit in hits
@@ -229,6 +238,7 @@ class PresenterService:
 
         return {
             "mode": "live" if self.live else "offline",
+            "mode_note": getattr(self, "mode_note", ""),
             "app_id": getattr(store, "app_id", None),
             "declared": self.contract.get("declared", ""),
             "agents": self.contract.get("agents", {}),
@@ -246,7 +256,7 @@ class PresenterService:
             "superseded": copy.deepcopy(self._live_state.get("superseded", {})),
             "resolution": copy.deepcopy(self._live_state.get("resolution")),
             "verification": self._verification(),
-            "timeline": self._timeline(facts, handoffs),
+            "timeline": self._timeline(facts, handoffs, private),
             "conflict_case": copy.deepcopy(self.contract.get("conflict_case") or {}),
             "permissions": {
                 "researcher": {"write": ["共享核心（自己的结论）", "私有草稿"], "read": ["共享核心（全部）", "发给自己的交接包"]},
@@ -276,11 +286,12 @@ class PresenterService:
         return {"query": q, "fact_key": fk, "before": res.get("preview_before") or [],
                 "after": after, "after_now": after, "resolved": True}
 
-    def _timeline(self, facts, handoffs):
+    def _timeline(self, facts, handoffs, private=None):
         """按时间排的演示时间轴：预置历史的 16 条事实 / 2 份交接 / 4 条私有 + 现场事件。
 
         每条 {at, kind: fact|handoff|private|resolve|outcome, agent_id, label, fact_key?, preset}
         前端「时间轴」视图用它画 21 天回放。只读，不改任何账本。
+        private 直接复用 _build_state 已查好的私有视图（真实模式下少 3 次远端检索）。
         """
         items = []
         for f in facts:
@@ -295,7 +306,7 @@ class PresenterService:
                 "to_agent": h.get("to_agent"), "label": (h.get("packet") or {}).get("task") or "交接包",
                 "preset": bool(h.get("preset")), "id": h.get("id"),
             })
-        for aid, info in (self._private_for_timeline() or {}).items():
+        for aid, info in (private or {}).items():
             for it in info.get("items", []):
                 items.append({
                     "at": it.get("written_at") or "", "kind": "private", "agent_id": aid,
@@ -310,18 +321,6 @@ class PresenterService:
             })
         items.sort(key=lambda x: x.get("at") or "")
         return items
-
-    def _private_for_timeline(self):
-        out = {}
-        for aid in self._all_agent_ids():
-            hits = self.store.search_private(aid, "草稿 备忘 提纲 记录", top_k=10)
-            own = [h for h in hits if self.store.can_read(aid, h)]
-            out[aid] = {"items": [
-                {"text": h.get("memory", ""), "written_at": (h.get("metadata") or {}).get("written_at") or h.get("created_at", ""),
-                 "preset": bool((h.get("metadata") or {}).get("origin"))}
-                for h in own
-            ]}
-        return out
 
     def _read_log(self):
         if not self.log_path or not os.path.exists(self.log_path):
@@ -471,14 +470,42 @@ class PresenterService:
 
     @staticmethod
     def _same_claim(a, b):
+        """两个说法是否同一个（只做空白 / 全半角括号 / 大小写归一后的精确比较）。
+
+        不能做前缀匹配：「8」是「8000」的前缀、「3000」和「30000」也互为前缀，
+        会把「采信 8」误判成采信 8000。归一化规则与 1 号协议层 `MemoryStore._norm` 保持一致。
+        """
         def norm(x):
             return "".join(str(x).split()).lower().replace("（", "(").replace("）", ")")
-        return norm(a) == norm(b) or norm(a).startswith(norm(b)) or norm(b).startswith(norm(a))
+        na, nb = norm(a), norm(b)
+        return bool(na) and na == nb
 
     # ---------- 错误 ----------
     def _err(self, code, message, status=400, hint=None):
         """抛出业务错误（带 code / hint，HTTP 层转成 JSON）。"""
         raise DemoError(message, status=status, extra={"code": code, "hint": hint})
+
+    # ---------- 幂等辅助：写库成功但现场快照没存下来时，重试不重复写 ----------
+    def _fact_already(self, fact_key, claim):
+        """这条事实在本地事实索引里已经是同一个说法 → 说明上次已经写成功（重试时跳过）。"""
+        info = (self.store.ledger.get("facts") or {}).get(str(fact_key))
+        if not info:
+            return False
+        return self._same_claim(info.get("claim"), claim)
+
+    def _live_handoff_exists(self, from_agent, to_agent, task):
+        """库里是否已有同方向、同任务的现场交接包（origin 非预置）。"""
+        hits = self.store.read_handoff(to_agent, top_k=10, latest_per_direction=False)
+        for hit in hits:
+            meta = self.store._metadata(hit)
+            if meta.get("origin") == PRESET_ORIGIN:
+                continue
+            if self._handoff_from(hit) != from_agent:
+                continue
+            packet = self.store.handoff_packet(hit) or {}
+            if not task or packet.get("task") == task:
+                return hit
+        return None
 
     # ---------- 现场步骤：交接 ----------
     def step_handoff(self):
@@ -490,28 +517,38 @@ class PresenterService:
                 self._err("out_of_order", "演示路径要从第 0 步顺序推进", 409)
             cfg = self.contract["live"]["step1_handoff"]
             store = self.store
-            # 1 号协议层：交接包写入 + 等 MemoraX 写成功（写入类接口内部已轮询到 success）
-            store.write_handoff(from_agent="pm", to_agent="writer", session_id="live-handoff",
-                                packet=cfg["packet"])
-            for f in cfg["facts"]:
-                store.write_core(f["content"], agent_id=f["agent_id"], session_id=f["session_id"],
-                                 fact_key=f["fact_key"], source=f["source"], claim=f["claim"],
-                                 check_conflict=False)
-            now = _now_iso()
-            self._live_state["handoffs"].append({
-                "id": "live-handoff-pm-writer", "from": "pm", "to": "writer", "at": now,
-                "cites": list(cfg["packet"]["cited_memory_ids"]),
-            })
-            for f in cfg["facts"]:
-                self._live_state["live_facts"].append({
-                    "fact_key": f["fact_key"], "agent_id": f["agent_id"], "at": now,
+            state_before = copy.deepcopy(self._live_state)
+            try:
+                # 1 号协议层：交接包写入 + 等 MemoraX 写成功（写入类接口内部已轮询到 success）
+                # 幂等：上一次可能写库成功但现场快照没存下来，重试时已落库的不再重复写
+                if self._live_handoff_exists("pm", "writer", cfg["packet"].get("task")) is None:
+                    store.write_handoff(from_agent="pm", to_agent="writer", session_id="live-handoff",
+                                        packet=cfg["packet"])
+                for f in cfg["facts"]:
+                    if self._fact_already(f["fact_key"], f["claim"]):
+                        continue
+                    store.write_core(f["content"], agent_id=f["agent_id"], session_id=f["session_id"],
+                                     fact_key=f["fact_key"], source=f["source"], claim=f["claim"],
+                                     check_conflict=False)
+                now = _now_iso()
+                self._live_state["handoffs"].append({
+                    "id": "live-handoff-pm-writer", "from": "pm", "to": "writer", "at": now,
+                    "cites": list(cfg["packet"]["cited_memory_ids"]),
                 })
-            for c in cfg["conclusions"]:
-                c = copy.deepcopy(c)
-                c["at"] = now
-                self._live_state["conclusions"].append(c)
-            self._live_state["step"] = 1
-            self._save_state()
+                for f in cfg["facts"]:
+                    self._live_state["live_facts"].append({
+                        "fact_key": f["fact_key"], "agent_id": f["agent_id"], "at": now,
+                    })
+                for c in cfg["conclusions"]:
+                    c = copy.deepcopy(c)
+                    c["at"] = now
+                    self._live_state["conclusions"].append(c)
+                self._live_state["step"] = 1
+                self._save_state()
+            except Exception:
+                # 写库或落盘失败：现场状态回到这一步之前，下一次重试从头走（已落库的会被幂等跳过）
+                self._live_state = state_before
+                raise
             self._log_event("handoff", from_agent="pm", to_agent="writer",
                             fact_keys=[f["fact_key"] for f in cfg["facts"]])
             return {"ok": True, "already": False, "step": 1}
@@ -528,25 +565,38 @@ class PresenterService:
             cfg = self.contract["live"]["step2_conflict"]
             f = cfg["fact"]
             store = self.store
-            # 1 号协议层：带 fact_key 写入 → 自动查同 key 其它说法 → 登记进冲突账本
-            store.write_core(f["content"], agent_id=f["agent_id"], session_id=f["session_id"],
-                             fact_key=f["fact_key"], source=f["source"], claim=f["claim"],
-                             check_conflict=True)
-            conflict = store.last_conflict
-            now = _now_iso()
-            self._live_state["live_facts"].append({
-                "fact_key": f["fact_key"], "agent_id": f["agent_id"], "at": now,
-            })
-            c = copy.deepcopy(cfg["conclusion"])
-            c["at"] = now
-            self._live_state["conclusions"].append(c)
-            self._live_state["step"] = 2
-            self._save_state()
+            state_before = copy.deepcopy(self._live_state)
+            try:
+                # 幂等：上次可能已把 8000 写进库、甚至已登记冲突，但现场快照没存下来。
+                # 已落库（索引里是 8000 且账本里已登记 8000 这条说法）就不再重复写。
+                entry = store.get_conflict(f["fact_key"]) or {}
+                already_recorded = any(self._same_claim(c.get("claim"), f["claim"])
+                                       for c in entry.get("claims", []))
+                if not (already_recorded and self._fact_already(f["fact_key"], f["claim"])):
+                    # 1 号协议层：带 fact_key 写入 → 自动查同 key 其它说法 → 登记进冲突账本
+                    store.write_core(f["content"], agent_id=f["agent_id"], session_id=f["session_id"],
+                                     fact_key=f["fact_key"], source=f["source"], claim=f["claim"],
+                                     check_conflict=True)
+                conflict = store.get_conflict(f["fact_key"])
+                if conflict is None:
+                    conflict = store.last_conflict
+                now = _now_iso()
+                self._live_state["live_facts"].append({
+                    "fact_key": f["fact_key"], "agent_id": f["agent_id"], "at": now,
+                })
+                c = copy.deepcopy(cfg["conclusion"])
+                c["at"] = now
+                self._live_state["conclusions"].append(c)
+                self._live_state["step"] = 2
+                self._save_state()
+            except Exception:
+                self._live_state = state_before
+                raise
             self._log_event("conflict", fact_key=f["fact_key"], claim=f["claim"],
                             claims=[x.get("claim") for x in (conflict or {}).get("claims", [])])
             return {
                 "ok": True, "already": False, "step": 2,
-                "detected": conflict is not None,
+                "detected": bool(conflict and len(conflict.get("claims", [])) >= 2),
                 "claims": [x.get("claim") for x in (conflict or {}).get("claims", [])],
             }
 
@@ -587,27 +637,33 @@ class PresenterService:
             verify_query = self._verify_query(fact_key)
             before = [h for h in self.search_preview(verify_query)["hits"]
                       if h.get("fact_key") == fact_key]
-            # 1 号协议层：把结果写成新记录（supersedes=fact_key），等写入成功再返回
-            resolved = self.store.resolve_conflict(
-                fact_key=fact_key, winner_index=idx, resolver=resolver, reason=reason,
-                session_id="live-review",
-            )
-            after = [h for h in self.search_preview(verify_query)["hits"]
-                     if h.get("fact_key") == fact_key]
-            now = _now_iso()
-            self._live_state["resolution"] = {
-                "fact_key": fact_key, "winner_index": idx,
-                "winner_claim": winner.get("claim"),
-                "winner_agent_id": winner.get("agent_id"),
-                "winner_source": winner.get("source"),
-                "resolver": resolver, "reason": reason, "at": now,
-                "supersedes": fact_key,
-                "resolution_task_id": (resolved.get("resolved") or {}).get("resolution_task_id"),
-                "verify_query": verify_query,
-                "preview_before": before, "preview_after": after,
-            }
-            self._live_state["step"] = 3
-            self._save_state()
+            state_before = copy.deepcopy(self._live_state)
+            try:
+                # 1 号协议层：把结果写成新记录（supersedes=fact_key），等写入成功再返回。
+                # 幂等：上次可能已经写成功但现场快照没存下来，重试时 resolve_conflict 按同一胜者幂等返回
+                resolved = self.store.resolve_conflict(
+                    fact_key=fact_key, winner_index=idx, resolver=resolver, reason=reason,
+                    session_id="live-review",
+                )
+                after = [h for h in self.search_preview(verify_query)["hits"]
+                         if h.get("fact_key") == fact_key]
+                now = _now_iso()
+                self._live_state["resolution"] = {
+                    "fact_key": fact_key, "winner_index": idx,
+                    "winner_claim": winner.get("claim"),
+                    "winner_agent_id": winner.get("agent_id"),
+                    "winner_source": winner.get("source"),
+                    "resolver": resolver, "reason": reason, "at": now,
+                    "supersedes": fact_key,
+                    "resolution_task_id": (resolved.get("resolved") or {}).get("resolution_task_id"),
+                    "verify_query": verify_query,
+                    "preview_before": before, "preview_after": after,
+                }
+                self._live_state["step"] = 3
+                self._save_state()
+            except Exception:
+                self._live_state = state_before
+                raise
             self._log_event("resolve", fact_key=fact_key, winner=winner.get("claim"),
                             resolver=resolver, reason=reason)
             return {"ok": True, "step": 3, "resolution": copy.deepcopy(self._live_state["resolution"])}
@@ -626,25 +682,33 @@ class PresenterService:
             cfg = self.contract["live"]["step4_outcome"][key]
             store = self.store
             now = _now_iso()
-            for f in cfg.get("forget", []):
-                store.forget(f["fact_key"], reason=f["reason"])
-                self._live_state["forgotten"].append({"fact_key": f["fact_key"], "reason": f["reason"], "at": now})
-            for f in cfg["facts"]:
-                store.write_core(f["content"], agent_id=f.get("agent_id", "writer"),
-                                 session_id=f.get("session_id", "live-writer"),
-                                 fact_key=f["fact_key"], source=f["source"], claim=f["claim"],
-                                 check_conflict=False)
-                self._live_state["live_facts"].append({
-                    "fact_key": f["fact_key"], "agent_id": f.get("agent_id", "writer"), "at": now,
-                })
-            for old_id, new_id in (cfg.get("supersede") or {}).items():
-                self._live_state["superseded"][old_id] = new_id
-            for c in cfg["conclusions"]:
-                c = copy.deepcopy(c)
-                c["at"] = now
-                self._live_state["conclusions"].append(c)
-            self._live_state["step"] = 4
-            self._save_state()
+            state_before = copy.deepcopy(self._live_state)
+            try:
+                for f in cfg.get("forget", []):
+                    # 幂等：上次已经软删除过的不再重复记
+                    if not store.is_archived(f["fact_key"]):
+                        store.forget(f["fact_key"], reason=f["reason"])
+                    self._live_state["forgotten"].append({"fact_key": f["fact_key"], "reason": f["reason"], "at": now})
+                for f in cfg["facts"]:
+                    if not self._fact_already(f["fact_key"], f["claim"]):
+                        store.write_core(f["content"], agent_id=f.get("agent_id", "writer"),
+                                         session_id=f.get("session_id", "live-writer"),
+                                         fact_key=f["fact_key"], source=f["source"], claim=f["claim"],
+                                         check_conflict=False)
+                    self._live_state["live_facts"].append({
+                        "fact_key": f["fact_key"], "agent_id": f.get("agent_id", "writer"), "at": now,
+                    })
+                for old_id, new_id in (cfg.get("supersede") or {}).items():
+                    self._live_state["superseded"][old_id] = new_id
+                for c in cfg["conclusions"]:
+                    c = copy.deepcopy(c)
+                    c["at"] = now
+                    self._live_state["conclusions"].append(c)
+                self._live_state["step"] = 4
+                self._save_state()
+            except Exception:
+                self._live_state = state_before
+                raise
             self._log_event("outcome", winner=winner, new_facts=[f["fact_key"] for f in cfg["facts"]])
             return {"ok": True, "already": False, "step": 4, "winner": winner}
 
@@ -659,7 +723,24 @@ class PresenterService:
             q = str(query or "").strip()
             if not q:
                 return {"query": "", "hits": [], "count": 0}
-            hits = self.store.search_core(q, top_k=max(1, min(int(top_k), 20)))
+            # top_k 来自 HTTP 请求体，可能是 "6" / 6.0 / None / "abc"：只接受数字（含数字字符串），
+            # 其它一律 400，不能让 int("abc") 的 ValueError 冒成 500
+            if isinstance(top_k, bool):
+                self._err("bad_top_k", "top_k 必须是 1–20 的整数", 400, "不传默认 8")
+            if top_k is None:
+                top_k = 8
+            try:
+                if isinstance(top_k, str):
+                    top_k_num = float(top_k.strip())
+                elif isinstance(top_k, (int, float)):
+                    top_k_num = float(top_k)
+                else:
+                    raise ValueError
+                if top_k_num != top_k_num or top_k_num in (float("inf"), float("-inf")):
+                    raise ValueError
+            except (TypeError, ValueError):
+                self._err("bad_top_k", f"top_k 必须是 1–20 的整数，收到 {top_k!r}", 400, "不传默认 8")
+            hits = self.store.search_core(q, top_k=max(1, min(int(top_k_num), 20)))
             out = []
             for h in hits:
                 meta = self.store._metadata(h)
@@ -695,7 +776,7 @@ class PresenterService:
             if p:
                 try:
                     with open(p, "w", encoding="utf-8") as f:
-                        f.write("{}")
+                        f.write("[]" if p == self.log_path else "{}")
                 except OSError:
                     pass
         # 重建离线假服务并重新灌预置历史

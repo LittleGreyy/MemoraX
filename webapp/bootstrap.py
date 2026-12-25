@@ -22,10 +22,58 @@ from webapp.service import (  # noqa: E402
 )
 
 
+PLACEHOLDER_KEYS = {"your_api_key_here", "your-api-key", "changeme", "placeholder", "none", "null"}
+
+
+def _valid_key(value):
+    """Key 是否像真的：非空、不是 .env.example 里的占位符。"""
+    v = str(value or "").strip().strip('"').strip("'")
+    if not v:
+        return False
+    if v.lower() in PLACEHOLDER_KEYS:
+        return False
+    return True
+
+
+def _dotenv_key(path=None):
+    """只读 .env 里的 MEMORAX_API_KEY（不 import 客户端、不写 os.environ）。"""
+    env_file = Path(path) if path else (ROOT / ".env")
+    if not env_file.is_file():
+        return None
+    try:
+        text = env_file.read_text(encoding="utf-8-sig")
+    except OSError:
+        return None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if key.strip() == "MEMORAX_API_KEY":
+            return value.strip().strip('"').strip("'")
+    return None
+
+
+def key_status():
+    """返回 (是否可用真实 Key, 说明)。说明给启动日志 / 页面提示用，绝不回显 Key 本身。"""
+    env_key = os.environ.get("MEMORAX_API_KEY")
+    if _valid_key(env_key):
+        return True, "环境变量 MEMORAX_API_KEY 已设置"
+    env_file = ROOT / ".env"
+    if env_file.is_file():
+        file_key = _dotenv_key(env_file)
+        if _valid_key(file_key):
+            return True, ".env 里的 MEMORAX_API_KEY 已填写"
+        if file_key is None:
+            return False, ".env 存在但没有 MEMORAX_API_KEY 这一项，走离线演示模式"
+        return False, ".env 里的 MEMORAX_API_KEY 还是空值或占位符（your_api_key_here），走离线演示模式"
+    if env_key is not None:
+        return False, "环境变量 MEMORAX_API_KEY 是空值或占位符，走离线演示模式"
+    return False, "没有 .env / MEMORAX_API_KEY，走离线演示模式（FakeMemorax 假服务 + 预置历史）"
+
+
 def has_real_key():
-    if os.environ.get("MEMORAX_API_KEY"):
-        return True
-    return (ROOT / ".env").is_file()
+    return key_status()[0]
 
 
 def build_service(live=None, *, contract_path=None, ledger_path=None, snapshot_path=None,
@@ -38,12 +86,15 @@ def build_service(live=None, *, contract_path=None, ledger_path=None, snapshot_p
     """
     if live is None:
         live = has_real_key()
+    ok_key, note = key_status()
     if live:
         store = MemoryStore(ledger_path=ledger_path or str(ROOT / "conflict_ledger.json"),
                             app_id=app_id or None)
-        return PresenterService(store, live=True, contract_path=contract_path or DEFAULT_CONTRACT,
-                                state_path=snapshot_path or str(ROOT / "conflict_ledger.web.live.json"),
-                                log_path=log_path or str(STEP_LOG))
+        svc = PresenterService(store, live=True, contract_path=contract_path or DEFAULT_CONTRACT,
+                               state_path=snapshot_path or str(ROOT / "conflict_ledger.web.live.json"),
+                               log_path=log_path or str(STEP_LOG))
+        svc.mode_note = "真实 MemoraxClient：" + (note if ok_key else "显式 --live，但 " + note)
+        return svc
     ledger = str(ledger_path or DEFAULT_LEDGER_OFFLINE)
     snap = str(snapshot_path or DEFAULT_SNAPSHOT)
     log = str(log_path or STEP_LOG)
@@ -60,5 +111,8 @@ def build_service(live=None, *, contract_path=None, ledger_path=None, snapshot_p
     if len(seeded_now) < total:
         seed_history.seed(store, seed_history.SEED_NAME,
                           now=datetime.now(timezone.utc) - timedelta(days=1), log=lambda *_: None)
-    return PresenterService(store, live=False, contract_path=contract_path or DEFAULT_CONTRACT,
-                            state_path=snap, log_path=log)
+    svc = PresenterService(store, live=False, contract_path=contract_path or DEFAULT_CONTRACT,
+                           state_path=snap, log_path=log)
+    svc.mode_note = note
+    return svc
+

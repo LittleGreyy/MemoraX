@@ -56,6 +56,9 @@
     <a id="btn-card" class="tool" href="card.html" target="_blank" rel="noopener" title="一页纸说明卡">
       <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/></svg><span>说明卡</span>
     </a>
+    <button id="btn-declare" class="tool" type="button" title="数据声明：哪些是预置剧本、哪些是现场产生">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3l8 3.5v5.2c0 4.4-3.2 7.8-8 9.3-4.8-1.5-8-4.9-8-9.3V6.5z"/><path d="M12 8.2v4.6"/><circle cx="12" cy="15.9" r=".9" fill="currentColor" stroke="none"/></svg><span>数据声明</span>
+    </button>
     <button id="btn-reset" class="tool" type="button" title="重置演示">
       <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 12a8 8 0 0113.6-5.7L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M20 12a8 8 0 01-13.6 5.7L4 15.5"/><path d="M4 20v-4.5h4.5"/></svg><span>重置</span>
     </button>
@@ -76,6 +79,20 @@
 
   <!-- 节点详情 -->
   <aside class="node-panel" id="node-panel" hidden aria-label="记忆详情"></aside>
+
+  <!-- 数据声明（红线）：预置剧本 vs 现场产生 -->
+  <aside class="node-panel declare-panel" id="declare-panel" hidden role="dialog" aria-modal="true" aria-label="数据声明">
+    <div class="np-top"><span>DATA DECLARATION</span><button class="np-close" id="declare-close" type="button">关闭</button></div>
+    <h3>数据声明</h3>
+    <p class="declare-lead">这一页里，<strong>哪些是演示剧本，哪些是现场真的写进记忆库</strong>，先说清楚：</p>
+    <ul class="declare-list">
+      <li><b>预置历史（剧本，不是真实数据）</b>：16 条共享事实、2 份交接包、4 条私有草稿，来自 <code>scripts/seed_history.py</code> 的演示剧本，每条带 <code>origin=preset:demo-history-v1</code>。页面标「预置」。<b>不是真实调研，也不是真实用户反馈。</b></li>
+      <li><b>现场产生（真写进协议层）</b>：交接包、评审会报出的 8000 元、裁决记录、v2 定稿，全部走 1 号 <code>MemoryStore</code> 的真实接口写入，不带 origin。页面标「现场」。</li>
+      <li><b>评测数据</b>：15 道对比题是自建回归题，有记忆/无记忆两组跑同一批题；不宣称任何「用户调研」数字。</li>
+    </ul>
+    <p class="declare-note" id="declare-note"></p>
+    <p class="declare-links"><a href="card.html" target="_blank" rel="noopener">打开一页纸说明卡 →</a></p>
+  </aside>
 </div>
 
 <script src="textures.js"></script>

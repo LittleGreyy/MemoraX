@@ -120,6 +120,11 @@
     $('#btn-auto').addEventListener('click', function () { runAuto(); });
     $('#btn-views').addEventListener('click', function () { openDrawer(drawerView); });
     $('#btn-close').addEventListener('click', closeDrawer);
+    $('#btn-declare').addEventListener('click', function () { openDeclare(); });
+    $('#declare-close').addEventListener('click', closeDeclare);
+    $('#declare-panel').addEventListener('click', function (ev) {
+      if (ev.target === $('#declare-panel')) closeDeclare();
+    });
     $('#btn-motion').addEventListener('click', function () {
       motion = !motion;
       $('#motion-label').textContent = motion ? '动效 开' : '动效 关';
@@ -146,7 +151,7 @@
       if (typeof burstSplat === 'function') burstSplat(10, ev.clientX, ev.clientY, 18, '196,214,255');
     }, { passive: true });
     window.addEventListener('keydown', function (ev) {
-      if (ev.key === 'Escape') { closePanel(); if (!$('#drawer').hidden) closeDrawer(); }
+      if (ev.key === 'Escape') { closePanel(); closeDeclare(); if (!$('#drawer').hidden) closeDrawer(); }
     });
   }
 
@@ -1244,6 +1249,20 @@
     $('.np-close', p).addEventListener('click', closePanel);
   }
   function closePanel() { var p = $('#node-panel'); if (p) p.hidden = true; }
+
+  /* ---------------- 数据声明（红线：预置 vs 现场） ---------------- */
+  function openDeclare() {
+    var el = $('#declare-panel');
+    var note = $('#declare-note');
+    if (note) {
+      var bits = [];
+      if (S && S.mode_note) bits.push('当前模式：' + S.mode_note);
+      if (S && S.declared) bits.push(S.declared);
+      note.textContent = bits.join(' ');
+    }
+    el.hidden = false;
+  }
+  function closeDeclare() { var p = $('#declare-panel'); if (p) p.hidden = true; }
 
   /* ---------------- 四个视图 ---------------- */
   function openDrawer(view) {

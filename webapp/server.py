@@ -125,7 +125,12 @@ class ApiHandler(BaseHTTPRequestHandler):
                 result = svc.resolve(body)
                 self._send(200, {"ok": True, "result": result, "state": svc.state()})
             elif path == "/api/search":
-                self._send(200, {"ok": True, **svc.search_preview(body.get("query"), body.get("top_k", 8))})
+                # top_k 不传时用 service 默认值 8；显式传 null / 非数字交给 service 校验（400 bad_top_k）
+                if "top_k" in body:
+                    result = svc.search_preview(body.get("query"), body.get("top_k"))
+                else:
+                    result = svc.search_preview(body.get("query"))
+                self._send(200, {"ok": True, **result})
             elif path == "/api/demo/reset":
                 result = svc.reset()
                 self._send(200, {"ok": True, "result": result, "state": svc.state()})

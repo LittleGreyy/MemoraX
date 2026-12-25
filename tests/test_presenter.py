@@ -4,15 +4,21 @@
 覆盖：预置状态、步骤顺序、交接、冲突、裁决、结果变化、引用溯源、持久化、真实模式拒绝重置。
 """
 
+import http.client
+import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from webapp import bootstrap  # noqa: E402
 from webapp.bootstrap import build_service  # noqa: E402
+from webapp.server import make_server  # noqa: E402
 from webapp.service import DemoError, PresenterService  # noqa: E402
 
 
@@ -284,6 +290,182 @@ class PresenterTest(unittest.TestCase):
             svc.reset()
         self.assertEqual(ctx.exception.status, 409)
         self.assertEqual(ctx.exception.extra["code"], "reset_forbidden")
+
+    # ---- 第 1 轮修复回归：精确匹配 / top_k 校验 / Key 识别 / 重试幂等 ----
+    def test_same_claim_is_exact_not_prefix(self):
+        """「8」不能当成「8000」，「30000」不能当成「3000」（旧实现前缀匹配会误采信）。"""
+        self.assertTrue(PresenterService._same_claim("8000", "8000"))
+        self.assertTrue(PresenterService._same_claim(" 8000 ", "8000"))
+        self.assertTrue(PresenterService._same_claim("8000 元（评审会口径）", "8000元(评审会口径)"))
+        self.assertFalse(PresenterService._same_claim("8", "8000"))
+        self.assertFalse(PresenterService._same_claim("8000", "8"))
+        self.assertFalse(PresenterService._same_claim("30000", "3000"))
+        self.assertFalse(PresenterService._same_claim("", ""))
+        self.svc.step_handoff()
+        self.svc.step_conflict()
+        with self.assertRaises(DemoError) as ctx:
+            self.svc.resolve({"winner_claim": "8", "reason": "评审会拍板决定的"})
+        self.assertEqual(ctx.exception.extra["code"], "bad_winner")
+        with self.assertRaises(DemoError) as ctx:
+            self.svc.resolve({"winner_claim": "30000", "reason": "评审会拍板决定的"})
+        self.assertEqual(ctx.exception.extra["code"], "bad_winner")
+
+    def test_search_preview_bad_top_k_is_400(self):
+        for bad in ("abc", True, False, [], {}, float("nan"), float("inf")):
+            with self.assertRaises(DemoError) as ctx:
+                self.svc.search_preview("预算", bad)
+            self.assertEqual(ctx.exception.status, 400)
+            self.assertEqual(ctx.exception.extra["code"], "bad_top_k")
+        # None / 数字字符串 / 浮点 / 越界值都按容错处理，不抛错
+        for ok in (None, "6", 6, 6.0, 0, 999):
+            r = self.svc.search_preview("预算", ok)
+            self.assertIn("hits", r)
+
+    def test_state_carries_mode_note(self):
+        s = self.svc.state()
+        self.assertIn("mode_note", s)
+        self.assertIn("离线", s["mode_note"])
+
+    def test_has_real_key_rejects_placeholder_and_empty_env(self):
+        """只有 .env 存在不算数：占位符 / 空值 / 没有该项都要回退离线。"""
+        env_file = os.path.join(self.tmp, ".env")
+        cases = [
+            ("MEMORAX_API_KEY=your_api_key_here\n", False),
+            ("MEMORAX_API_KEY=\n", False),
+            ("MEMORAX_API_KEY=\"  \"\n", False),
+            ("OTHER=1\n", False),
+            ("MEMORAX_API_KEY=sk-real-looking-key-123\n", True),
+        ]
+        with mock.patch.object(bootstrap, "ROOT", bootstrap.Path(self.tmp)), \
+                mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("MEMORAX_API_KEY", None)
+            for text, expect in cases:
+                with open(env_file, "w", encoding="utf-8") as f:
+                    f.write(text)
+                self.assertEqual(bootstrap.has_real_key(), expect, text)
+                ok, note = bootstrap.key_status()
+                self.assertEqual(ok, expect, text)
+                self.assertTrue(note)
+                self.assertNotIn("sk-real-looking-key-123", note)  # 说明里绝不回显 Key
+            # 没有 .env 且环境变量为空 → 离线
+            os.remove(env_file)
+            self.assertFalse(bootstrap.has_real_key())
+
+    def test_retry_after_state_save_failure_is_idempotent(self):
+        """写库成功但现场快照落盘失败 → 状态回滚；重试时不再重复写库。"""
+        real_save = self.svc._save_state
+
+        def boom():
+            raise OSError("disk full")
+
+        with mock.patch.object(self.svc, "_save_state", side_effect=boom):
+            with self.assertRaises(OSError):
+                self.svc.step_handoff()
+        self.assertEqual(self.svc.state()["step"], 0)
+        # 库里的 2 条事实和 1 份交接包已经写进去了；重试不应再增加
+        facts_after_fail = len(self.svc.store.list_facts())
+        self.assertEqual(facts_after_fail, 18)
+        self.svc._save_state = real_save
+        r = self.svc.step_handoff()
+        self.assertEqual(r["step"], 1)
+        s = self.svc.state()
+        self.assertEqual(s["summary"]["live_facts"], 2)
+        self.assertEqual(s["summary"]["live_handoffs"], 1)
+        self.assertEqual(s["summary"]["facts_count"], 18)
+        self.assertEqual(len(s["conclusions"]), 8)
+
+    def test_retry_conflict_after_state_save_failure_is_idempotent(self):
+        self.svc.step_handoff()
+        real_save = self.svc._save_state
+
+        def boom():
+            raise OSError("disk full")
+
+        with mock.patch.object(self.svc, "_save_state", side_effect=boom):
+            with self.assertRaises(OSError):
+                self.svc.step_conflict()
+        self.assertEqual(self.svc.state()["step"], 1)
+        self.svc._save_state = real_save
+        r = self.svc.step_conflict()
+        self.assertTrue(r["detected"])
+        self.assertEqual(sorted(r["claims"]), ["3000", "8000"])
+        s = self.svc.state()
+        self.assertEqual(s["summary"]["open_conflicts"], 1)
+        entry = s["conflicts"]["budget"]
+        self.assertEqual([c["claim"] for c in entry["claims"]], ["3000", "8000"])
+
+
+class PresenterHttpTest(unittest.TestCase):
+    """HTTP 层边界：用真实 socket 起一个临时端口，只测路由与错误码。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.server = make_server(
+            host="127.0.0.1", port=0,
+            ledger_path=os.path.join(cls.tmp, "ledger.json"),
+            snapshot_path=os.path.join(cls.tmp, "state.json"),
+            log_path=os.path.join(cls.tmp, "log.json"),
+            live=False,
+        )
+        cls.port = cls.server.server_address[1]
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join(timeout=5)
+
+    def _req(self, method, path, body=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            headers = {"Content-Type": "application/json"} if body is not None else {}
+            payload = json.dumps(body).encode("utf-8") if body is not None else None
+            conn.request(method, path, body=payload, headers=headers)
+            resp = conn.getresponse()
+            raw = resp.read().decode("utf-8")
+            return resp.status, json.loads(raw) if raw else {}
+        finally:
+            conn.close()
+
+    def test_search_top_k_edges(self):
+        status, data = self._req("POST", "/api/search", {"query": "预算"})
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        # 显式 null 走默认 8，不 500
+        status, data = self._req("POST", "/api/search", {"query": "预算", "top_k": None})
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        # 非数字 → 400 bad_top_k（旧实现会 ValueError 冒成 500）
+        status, data = self._req("POST", "/api/search", {"query": "预算", "top_k": "abc"})
+        self.assertEqual(status, 400)
+        self.assertFalse(data["ok"])
+        self.assertEqual(data["code"], "bad_top_k")
+
+    def test_bad_json_and_unknown_action(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("POST", "/api/search", body=b"{not json",
+                         headers={"Content-Type": "application/json"})
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 400)
+            resp.read()
+        finally:
+            conn.close()
+        status, data = self._req("POST", "/api/demo/step", {"action": "nope"})
+        self.assertEqual(status, 400)
+        self.assertEqual(data["code"], "bad_action")
+
+    def test_health_and_state(self):
+        status, data = self._req("GET", "/api/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["mode"], "offline")
+        status, data = self._req("GET", "/api/state")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["step"], 0)
+        self.assertIn("mode_note", data)
 
 
 if __name__ == "__main__":

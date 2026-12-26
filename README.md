@@ -18,15 +18,28 @@ MemoraX 记忆黑客松参赛项目。
 
 一句话命题:让多个 Agent 共享、继承与交接记忆,完成单个 Agent 做不到的长期协作。
 
-## 快速开始（不需要 Key，三条命令）
+> 口径以主办方《赛道命题手册》v1.0 为准：核心链路必须基于 **MemoraX 真实记忆能力**。
+> 因此**答辩与录屏主路径是「真实模式」（真实 MemoraxClient 真写 / 真检索）**；
+> 离线模式是本地 FakeMemorax 模拟，只用于自动化测试、无 Key / 断网兜底，**不作为真实 MemoraX 调用的证据**。
+
+## 快速开始
+
+**主路径：连真实 MemoraX（答辩用这个）**——把 Key 放进 `.env`（已在 `.gitignore`，不会提交），再起服务：
 
 ```bash
 git clone https://github.com/LittleGreyy/MemoraX.git && cd MemoraX
-python webapp/server.py --offline --port 8765   # 离线演示：假服务 + 预置历史，打开 http://127.0.0.1:8765/
-python -m unittest discover -s tests            # 116 个离线测试（不联网、不烧配额）
+cp .env.example .env                            # 填 MEMORAX_API_KEY=...
+python webapp/server.py --live --port 8765      # 真实模式：真写 / 真检索 MemoraX，打开 http://127.0.0.1:8765/
 ```
 
-想接真实 MemoraX：`cp .env.example .env` → 填 `MEMORAX_API_KEY` → 见下文「记忆的使用方式与初始化步骤」。
+**兜底：离线模拟（不需要 Key / 断网 / 跑测试用）**——本地 FakeMemorax 假服务 + 预置历史，不是真实 MemoraX 返回：
+
+```bash
+python webapp/server.py --offline --port 8765   # 离线模拟，打开 http://127.0.0.1:8765/
+python -m unittest discover -s tests            # 155 个离线测试（不联网、不烧配额）
+```
+
+初始化细节、四类域与字段、预置历史声明见下文「记忆的使用方式与初始化步骤」。
 
 ## 记忆架构
 
@@ -99,20 +112,7 @@ resolve(store, "budget", "8000", resolver="pm", reason="评审会拍板")      #
 
 ### 3. 初始化步骤（从零到可演示）
 
-**A. 离线（不需要 Key，评委 / 断网兜底都走这条）**
-
-```bash
-git clone https://github.com/LittleGreyy/MemoraX.git && cd MemoraX
-python webapp/server.py --offline --port 8765      # 首次启动自动灌预置历史 16+2+4 条（幂等，可续跑）
-# 打开 http://127.0.0.1:8765/ → 按「交接 → 冲突 → 裁决 → 结果变化」走一遍
-python -m unittest discover -s tests               # 116 个离线测试
-python scripts/smoke_test.py --dry-run             # 全链路冒烟（写入→检索→冲突→裁决→遗忘→容量→预置→重载）
-```
-
-离线模式用 1 号 `FakeMemorax`（按开发者文档 v0.1.0 建模的假服务）+ 独立账本 `conflict_ledger.web.json`，
-不碰真实 MemoraX、不烧配额；代码路径与真实模式**完全同一条**（同一个 `MemoryStore` / `MemoryAgent`）。
-
-**B. 真实 MemoraX（有 Key 时）**
+**A. 真实 MemoraX（答辩主路径，有 Key 时）**
 
 ```bash
 cp .env.example .env            # 填 MEMORAX_API_KEY=...（.env 已 gitignore，绝不提交）
@@ -120,11 +120,27 @@ python scripts/smoke_test.py    # ① 冒烟：每次换新 app_id=t7-agent-memo
 python scripts/seed_history.py  # ② 灌预置历史（幂等可续跑，结尾对账 16/16）
 python scripts/demo_chain.py    # ③ 跑 9 步接力 → web/trace.json + trace.js（live）
 python scripts/eval_memory.py   # ④ 15 题有/无记忆对比评测（只读检索）→ web/eval_report.{json,md,js}
-python webapp/server.py --live --port 8765   # ⑤ 真实模式界面（不提供重置：MemoraX 没有删除接口）
+python webapp/server.py --live --port 8765   # ⑤ 真实模式界面（按 Key 分场；页面可点「新开一场」重演）
 ```
 
 > 预置历史脚本 `scripts/seed_history.py` 灌的是**演示剧本数据**（16 条核心事实 + 2 份交接包 + 4 条私有草稿），
 > 每条带 `origin=preset:demo-history-v1` 与过去的 13 位毫秒 `timestamp`，页面与文档都如实标「预置」。详见 [docs/01](docs/01-预置历史说明.md)。
+> Web 呈现层的真实模式按 Key 分场：首次进入新场次会用真实 MemoraX 接口灌同一套 22 条预置历史（进度在页面横幅可见），
+> 之后每步的写入 / 裁决 / 检索都是真实的 MemoraX 调用（`runs/live/<key_fp>/r<N>/` 只存本地账本与进度）。
+
+**B. 离线模拟（无 Key / 断网兜底 / 自动化测试；不是真实 MemoraX 返回）**
+
+```bash
+git clone https://github.com/LittleGreyy/MemoraX.git && cd MemoraX
+python webapp/server.py --offline --port 8765      # 首次启动自动灌预置历史 16+2+4 条（幂等，可续跑）
+# 打开 http://127.0.0.1:8765/ → 按「交接 → 冲突 → 裁决 → 结果变化」走一遍
+python -m unittest discover -s tests               # 155 个离线测试
+python scripts/smoke_test.py --dry-run             # 全链路冒烟（写入→检索→冲突→裁决→遗忘→容量→预置→重载）
+```
+
+离线模式用 1 号 `FakeMemorax`（按开发者文档 v0.1.0 建模的假服务）+ 独立账本 `conflict_ledger.web.json`，
+不碰真实 MemoraX、不烧配额；代码路径与真实模式**完全同一条**（同一个 `MemoryStore` / `MemoryAgent`），
+但**离线发生的一切是本机模拟，页面数据声明里会明确标出，不作为真实 MemoraX 调用证据**。
 
 ### 4. 「第 1 天」体验（没有历史时产品也要成立）
 
@@ -158,10 +174,10 @@ python webapp/server.py --live --port 8765   # ⑤ 真实模式界面（不提�
 | 维度 | 权重 | 我们的证据 |
 |---|---:|---|
 | 记忆核心性 | 30% | 空实现测试见上（无记忆全 0%）；页面可点三栏对照；`eval_memory.py` 15 题定量 |
-| 产品完成度 | 25% | 一条线走完「预置 → 交接 → 冲突 → 裁决 → 结果变化」；116 个离线测试；真实服务踩坑 8 条已修；原子写账本 + 失败回滚 + 幂等重试 |
+| 产品完成度 | 25% | 一条线走完「预置 → 交接 → 冲突 → 裁决 → 结果变化」；155 个离线测试；真实服务踩坑 8 条已修；原子写账本 + 失败回滚 + 幂等重试 |
 | 创新性 | 20% | 「记忆黑洞」：把记忆域 / 交接 / 冲突映射成引力轨道，裁决 = 两条说法钉在视界两侧；`supersedes` 写回新记忆而非覆盖；容量 30 条淘汰最旧 |
 | 技术实现 | 15% | 四域隔离（`user_id` + `metadata.domain`）；异步写入轮询 + 落库确认 + 重试；冲突账本本地软删除（MemoraX 无删除接口）；重建屏蔽 `rebuilt_at`；写入失败账本回滚 |
-| 现场呈现 | 10% | 一键离线演示（不需要 Key / 网络）；10 分钟讲稿 + 视频分镜（docs/04）；数据声明入口；`--dry-run` 不覆盖 live 数据 |
+| 现场呈现 | 10% | 答辩主路径＝真实模式（真实 MemoraxClient 真写 / 真检索）；断网兜底＝离线模拟（FakeMemorax，明确标模拟）；10 分钟讲稿 + 视频分镜（docs/04）；数据声明入口；`--dry-run` 不覆盖 live 数据 |
 
 **加分观察点**：记忆可视化（黑洞 + 五视图）✓ / 带出处的回答（每条结论 `[fact_key]` 可点回出处）✓ /
 遗忘与隐私（私有域 `user_id` 隔离、软删除、容量淘汰、`forget` 后重建屏蔽）✓ /
@@ -229,7 +245,9 @@ src/
 tests/
 ├── test_memory_layer.py  离线测试：假服务按文档建模，不烧配额（73 个：1 号 70 + 2 号 3）
 ├── test_agents.py        编排层离线测试：接力 / 交接压缩 / 冲突裁决 / 对照 / 子句选条（14 个）
-└── test_presenter.py     呈现层后端测试：预置状态 / 步骤顺序 / 裁决 / 结果变化 / 重置 / 空实现测试（29 个）
+├── test_presenter.py     呈现层后端测试：预置状态 / 步骤顺序 / 裁决 / 结果变化 / 重置 / 空实现测试 / 分场 / 鉴权（47 个）
+├── test_acl.py           Agent 权限网关：读写白名单 / 漏网后端过滤 / 丢 domain 交接判权 / 正文裁剪（10 个）
+└── test_open_demo.py     一键启动脚本：真实模式优先 / 离线强制 / 端口复用与顺延 / 令牌透传（11 个）
 scripts/
 ├── seed_history.py     预置历史种子：调研→产品→写作 21 天 16 条事实 + 2 份交接 + 4 条私有（全为预置剧本数据）
 ├── smoke_test.py       全链路冒烟：写入→检索→冲突→裁决→遗忘→容量→预置→重载
@@ -256,17 +274,21 @@ docs/
 ├── 03-记忆说明卡.md          一页纸「记忆说明卡」（提交物）
 ├── 04-10分钟演示讲稿.md      10 分钟口播讲稿 + 视频分镜脚本
 ├── 05-一键演示命令.md        离线 / live 命令顺序、重演注意、常见问题
-└── 06-真实服务踩坑记录.md    真实 MemoraX 实测踩坑与处理（答辩硬料）
+├── 06-真实服务踩坑记录.md    真实 MemoraX 实测踩坑与处理（答辩硬料）
+├── 07-后端架构审计报告.md    后端架构审计（A–J 分类、真实/模拟边界）
+└── 08-命题手册对照.md        主办方《赛道命题手册》v1.0 对照：红线、评分、提交清单、缺口
 .env.example             环境变量样例（复制为 .env 填 Key）
 ```
 
 常用命令（都不需要 Key）：
 
 ```bash
-python -m unittest discover -s tests            # 全部离线测试（共 116 个：记忆层 73 + 编排层 14 + 呈现层 29）
+python -m unittest discover -s tests            # 全部离线测试（共 155 个：记忆层 73 + 编排层 14 + 呈现层 47 + 启动脚本 11 + 权限网关 10）
 python -m unittest tests.test_memory_layer -v   # 记忆层单元测试（73 个）
 python -m unittest tests.test_agents -v         # 编排层测试（14 个）
-python -m unittest tests.test_presenter -v      # 呈现层后端测试（29 个）
+python -m unittest tests.test_presenter -v      # 呈现层后端测试（47 个）
+python -m unittest tests.test_acl -v             # Agent 权限网关测试（10 个）
+python -m unittest tests.test_open_demo -v       # 一键启动脚本测试（11 个）
 python scripts/smoke_test.py --dry-run          # 全链路冒烟，假服务 + 临时账本
 python scripts/seed_history.py --list           # 看预置历史清单（不写）
 python scripts/seed_history.py --dry-run        # 假服务走一遍灌入，临时账本
@@ -320,9 +342,13 @@ trace = run_chain(store)                           # 9 步全链路，返回 tra
 
 - `offline`：没配 LLM Key 时的规则编排，回答由 recall 到的记忆按模板拼出（不是大模型生成），
   可离线复现、供测试与断网兜底。
-- `llm`：配置 `MEMORAX_LLM_API_KEY`（或 `OPENAI_API_KEY`）+ 可选 `MEMORAX_LLM_BASE_URL` /
-  `MEMORAX_LLM_MODEL` 后，把记忆拼进 prompt 真调大模型；调用失败自动回退 `offline` 并在
-  `reply["note"]` 里记原因。
+- `llm`：配置 `MEMORAX_LLM_API_KEY` + `MEMORAX_LLM_BASE_URL` + `MEMORAX_LLM_MODEL` 后，
+  把记忆拼进 prompt 真调大模型；调用失败自动回退 `offline` 并在 `reply["note"]` 里记原因。
+  **比赛期间 LLM 走主办方模型 API 平台 AffordableRouter**（OpenAI 兼容）：
+  注册/兑换码在 https://cn.affordablerouter.com/ ，接入教程 https://cn.affordablerouter.com/docs ，
+  模型与价格 https://cn.affordablerouter.com/pricing 。本地 `.env` 填：
+  `MEMORAX_LLM_BASE_URL=https://cn.affordablerouter.com/v1`、`MEMORAX_LLM_API_KEY=<平台创建的 Key>`、
+  `MEMORAX_LLM_MODEL=<GET /v1/models 返回的模型 ID>`（用 `curl -H "Authorization: Bearer $KEY" https://cn.affordablerouter.com/v1/models` 查）。
 
 `web/index.html` 读 `web/trace.json`（或 `trace.js`）：记忆网络图（谁写谁读谁继承 + 私有域隔离 +
 预置声明 + 冲突账本）、账本概览与容量条、9 步时间线（交接 → 冲突 → 裁决 → 裁决后检索 → 对照）、
@@ -407,9 +433,11 @@ memory = store.recall("pm", "预算")          # 一次拿回 core / handoff / p
 | 10 分钟演示讲稿 / 视频分镜 | [docs/04-10分钟演示讲稿.md](docs/04-10分钟演示讲稿.md) |
 | 一键演示命令 | [docs/05-一键演示命令.md](docs/05-一键演示命令.md) |
 | 真实服务踩坑记录 | [docs/06-真实服务踩坑记录.md](docs/06-真实服务踩坑记录.md) |
+| 命题手册对照（主办方要求核对） | [docs/08-命题手册对照.md](docs/08-命题手册对照.md) |
 
 ## 约定
 
-- API Key 只放本地 `.env`(已被 `.gitignore` 忽略),绝不提交仓库、不发群里。
+- API Key 只放本地 `.env`(已被 `.gitignore` 忽略),绝不提交仓库、不发群里。页面里填 Key 也只写到本机 `.env`（不落日志、不进仓库）。
 - 提交物:开源仓库、10 分钟内演示视频、可运行 Demo + 离线录屏兜底、一页纸「记忆说明卡」。
+- 口径:核心链路以**真实 MemoraX** 为准（答辩主路径＝`--live` 真实模式）；离线模式是本地 FakeMemorax 模拟，只作测试与断网兜底，页面「数据声明」与预置历史（16+2+4）均如实标注。自动演示的冲突裁决按预设剧本采纳 8000 元，不是算法自动判定。
 - 分工见 [分工.md](分工.md)。

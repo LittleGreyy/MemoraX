@@ -10,16 +10,50 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from src.fake_memorax import FakeMemorax  # noqa: E402
+from src.memory_store import MemoryStore  # noqa: E402
 from webapp import bootstrap  # noqa: E402
+from webapp import server as server_mod  # noqa: E402
 from webapp.bootstrap import build_service  # noqa: E402
 from webapp.server import make_server  # noqa: E402
 from webapp.service import DemoError, PresenterService  # noqa: E402
+
+
+# ---------- 真实模式分场测试用的「假真实客户端」 ----------
+# 所有实例共用同一个 FakeMemorax「账号库」：模拟真实 MemoraX —— 同一账号下换 Key 读到的
+# 还是同一批远端记忆，所以各场之间只能靠 app_id 命名空间隔离（这正是要验证的）。
+_SHARED_FAKE = {"m": None}
+
+
+class _FakeLiveClient:
+    """签名和 MemoraxClient 一样，但不联网、瞬时完成。"""
+
+    def __init__(self, api_key=None, base_url=None):
+        self.api_key = api_key
+        if _SHARED_FAKE["m"] is None:
+            _SHARED_FAKE["m"] = FakeMemorax()
+
+    def add_and_wait(self, *args, **kwargs):
+        return _SHARED_FAKE["m"].add_and_wait(*args, **kwargs)
+
+    def search(self, *args, **kwargs):
+        return _SHARED_FAKE["m"].search(*args, **kwargs)
+
+
+def _wait_for(cond, timeout=15.0, interval=0.05):
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(interval)
+    return cond()
 
 
 class PresenterTest(unittest.TestCase):
@@ -198,6 +232,63 @@ class PresenterTest(unittest.TestCase):
             self.svc.resolve({"winner_claim": "8000", "reason": "再来一次裁决看看"})
         self.assertEqual(ctx.exception.extra["code"], "already_resolved")
 
+    def test_resolve_recovers_when_ledger_already_resolved(self):
+        """账本里已裁决、现场快照还停在第 2 步（上次裁决写库成功但快照没落盘）：
+        不报错、不重复写库，把账本裁决认领成第 3 步，后面还能继续走第 4 步。"""
+        self._resolve("8000")
+        with open(self.paths["ledger_path"], encoding="utf-8") as f:
+            ledger_before = json.load(f)
+        # 模拟 resolve() 里写库成功后 _save_state() 失败回滚：现场状态退回第 2 步
+        self.svc._live_state["step"] = 2
+        self.svc._live_state["resolution"] = None
+        self.svc._state_cache = None
+        s = self.svc.state()
+        self.assertEqual((s["step"], s["finished"]), (2, False))
+        r = self.svc.resolve({"winner_claim": "8000", "reason": "评审会口径更新且来源明确。"})
+        self.assertTrue(r.get("recovered"))
+        res = r["resolution"]
+        self.assertEqual((res["winner_claim"], res["supersedes"], res["resolver"]), ("8000", "budget", "pm"))
+        self.assertTrue(res["reason"])
+        self.assertIsNone(res["preview_before"])
+        s2 = self.svc.state()
+        self.assertEqual((s2["step"], s2["finished"]), (3, True))
+        self.assertEqual(s2["resolution"]["recovered"], True)
+        self.assertEqual(s2["verification"]["resolved"], True)
+        self.assertIsNone(s2["verification"]["before"])
+        self.assertTrue(s2["verification"]["after"])
+        # 账本没被重复写：裁决结果原样不变
+        with open(self.paths["ledger_path"], encoding="utf-8") as f:
+            ledger_after = json.load(f)
+        self.assertEqual(ledger_before["conflicts"]["budget"]["resolved"],
+                         ledger_after["conflicts"]["budget"]["resolved"])
+        # 认领之后还能继续走第 4 步
+        o = self.svc.step_outcome()
+        self.assertEqual((o["step"], o["winner"]), (4, "8000"))
+
+    def test_offline_restart_keeps_memories_in_fake_memorax(self):
+        """离线服务重启（重新 build_service，同一份账本/快照）：FakeMemorax 里的记忆不丢，
+        交接包、私有草稿、检索都还在（以前重启后这几项会变成 0）。"""
+        s0 = self.svc.state()
+        self.assertEqual((len(s0["handoffs"]), sum(v["count"] for v in s0["private"].values())), (2, 4))
+        self.svc.step_handoff()
+        s1 = self.svc.state()
+        live_h = next(h for h in s1["handoffs"] if not h["preset"])
+        self.assertTrue(live_h["text"])
+        svc2 = build_service(**self.paths)
+        s2 = svc2.state()
+        self.assertEqual(s2["step"], 1)
+        self.assertEqual(len(s2["handoffs"]), 3)
+        live2 = next(h for h in s2["handoffs"] if not h["preset"])
+        self.assertEqual(live2["memory_id"], live_h["memory_id"])
+        self.assertEqual({k: v["count"] for k, v in s2["private"].items()},
+                         {"researcher": 2, "pm": 1, "writer": 1})
+        self.assertTrue(svc2.search_preview("小程序首期预算上限 3000")["hits"])
+        # reset 会连同落盘文件一起清空重灌，重启后不会读回旧现场记忆
+        svc2.reset()
+        s3 = build_service(**self.paths).state()
+        self.assertEqual((s3["step"], len(s3["handoffs"]), sum(v["count"] for v in s3["private"].values())),
+                         (0, 2, 4))
+
     # ---- 第 4 步：结果变化（两个胜者分支）----
     def test_outcome_when_8000_wins(self):
         self._resolve("8000")
@@ -334,6 +425,7 @@ class PresenterTest(unittest.TestCase):
         s = self.svc.state()
         self.assertIn("mode_note", s)
         self.assertIn("离线", s["mode_note"])
+        self.assertIsNone(s["seeding"])   # 离线模式没有「分场灌预置历史」这回事
 
     def test_has_real_key_rejects_placeholder_and_empty_env(self):
         """只有 .env 存在不算数：占位符 / 空值 / 没有该项都要回退离线。"""
@@ -359,6 +451,52 @@ class PresenterTest(unittest.TestCase):
             # 没有 .env 且环境变量为空 → 离线
             os.remove(env_file)
             self.assertFalse(bootstrap.has_real_key())
+
+    def test_runtime_key_and_remember_key(self):
+        """页面里填的 Key：只在内存生效、说明不回显；勾「记住」只改 .env 里的 Key 一行。"""
+        bootstrap.clear_runtime_key()
+        try:
+            with mock.patch.object(bootstrap, "ROOT", bootstrap.Path(self.tmp)):
+                env_file = os.path.join(self.tmp, ".env")
+                with open(env_file, "w", encoding="utf-8") as f:
+                    f.write("OTHER=1\nMEMORAX_API_KEY=old-key-123\n")
+                self.assertEqual(bootstrap.clean_key("  "), "")
+                self.assertEqual(bootstrap.clean_key("your_api_key_here"), "")
+                self.assertEqual(bootstrap.clean_key(' "sk-new-key-456" '), "sk-new-key-456")
+                # 含换行 / 空格 / 控制字符的「Key」会让 .env 被注入额外配置行 → 必须拒绝
+                self.assertEqual(bootstrap.clean_key("sk-abc\nT7_SHARED_USER=evil"), "")
+                self.assertEqual(bootstrap.clean_key("sk-abc\r\nOPENAI_API_KEY=x"), "")
+                self.assertEqual(bootstrap.clean_key("sk abc"), "")
+                self.assertEqual(bootstrap.clean_key("sk-abc\x00"), "")
+                bootstrap.set_runtime_key("sk-typed-789")
+                ok, note, src = bootstrap.key_info()
+                self.assertTrue(ok)
+                self.assertEqual(src, "input")
+                self.assertNotIn("sk-typed-789", note)      # 说明里绝不回显 Key
+                bootstrap.remember_key("sk-new-key-456")
+                with open(env_file, encoding="utf-8") as f:
+                    text = f.read()
+                self.assertIn("OTHER=1", text)              # 其它配置保留
+                self.assertEqual(text.count("MEMORAX_API_KEY="), 1)
+                self.assertIn("MEMORAX_API_KEY=sk-new-key-456", text)
+                self.assertNotIn("old-key-123", text)
+                self.assertEqual(bootstrap._dotenv_key(env_file), "sk-new-key-456")
+        finally:
+            bootstrap.clear_runtime_key()
+
+    def test_private_count_dedupes_split_hits_by_write_id(self):
+        """真实服务会把一次写入拆成多条命中（同 write_id）：私有草稿计数不能翻倍。"""
+        # 同内容 + 同时间戳 → 同一 write_id（模拟真实服务一次写入返回原文 + 摘要两条 fact）
+        ts = 1766000000000
+        self.svc.store.write_private("researcher", "私有草稿分叉测试", session_id="s", timestamp_ms=ts)
+        self.svc.store.write_private("researcher", "私有草稿分叉测试", session_id="s", timestamp_ms=ts)
+        self.svc._invalidate(state=True, private=True)
+        raw = self.svc.store.search_private("researcher", "草稿 备忘 提纲 记录", top_k=10)
+        raw_ids = [self.svc.store._metadata(h).get("write_id") or h.get("id") for h in raw]
+        self.assertEqual(len(raw), 4)          # 未去重：2 条预置 + 2 条同 write_id 的分叉命中
+        self.assertEqual(len(set(raw_ids)), 3)
+        s = self.svc.state()
+        self.assertEqual(s["private"]["researcher"]["count"], 3)   # 2 条预置 + 1 条（不是 4）
 
     def test_retry_after_state_save_failure_is_idempotent(self):
         """写库成功但现场快照落盘失败 → 状态回滚；重试时不再重复写库。"""
@@ -454,6 +592,10 @@ class PresenterTest(unittest.TestCase):
         r = self.svc.day_one("", agent_id="nobody")
         self.assertEqual(r["question"], "首期预算上限多少？")
         self.assertEqual(r["agent_id"], "pm")
+        # 预置题不传 agent 时按题目各自标的角色答（不再一律落到默认题的角色）
+        self.assertEqual(self.svc.day_one("目标用户是谁？")["agent_id"], "researcher")
+        self.assertEqual(self.svc.day_one("立项书里预算、目标用户和 MVP 范围怎么写？")["agent_id"], "writer")
+        self.assertEqual(self.svc.day_one("排期多久？")["agent_id"], "pm")
         # 超长问题 → 400 question_too_long
         with self.assertRaises(DemoError) as ctx:
             self.svc.day_one("问" * 200)
@@ -479,6 +621,128 @@ class PresenterTest(unittest.TestCase):
             self.assertEqual(d["eval"]["without_memory"]["citation_rate_pct"], 0.0)
 
 
+    def test_step_reports_write_progress_while_waiting(self):
+        # 写入期间前端轮询 /api/progress 能看到「写到第几条」；结束后立刻清空
+        self.assertEqual(self.svc.progress(), {"active": False})
+        seen = []
+        real = self.svc.store.write_core
+        def spy(*a, **kw):
+            seen.append(self.svc.progress())
+            return real(*a, **kw)
+        self.svc.store.write_core = spy
+        self.svc.step_handoff()
+        self.assertTrue(seen)
+        p = seen[0]
+        self.assertTrue(p["active"])
+        self.assertEqual(p["action"], "handoff")
+        self.assertEqual(p["total"], 3)
+        self.assertEqual(p["done"], 1)
+        self.assertIn("交接包", p["label"])
+        self.assertIn("elapsed", p)
+        self.assertEqual(self.svc.progress(), {"active": False})
+
+    def test_resolver_must_come_from_contract_identities(self):
+        """裁决人不能靠请求体伪装成任意身份：只接受契约列出的 pm / human。"""
+        self.svc.step_handoff()
+        self.svc.step_conflict()
+        with self.assertRaises(DemoError) as ctx:
+            self.svc.resolve({"winner_claim": "8000", "resolver": "evil-agent",
+                              "reason": "冒充别人来裁决"})
+        self.assertEqual(ctx.exception.status, 400)
+        self.assertEqual(ctx.exception.extra["code"], "bad_resolver")
+        # 契约里列出的身份（human）仍可裁决
+        res = self.svc.resolve({"winner_claim": "8000", "resolver": "human",
+                                "reason": "评审会现场拍板决定"})
+        self.assertEqual(res["resolution"]["resolver"], "human")
+
+
+class FastLiveWriteTest(unittest.TestCase):
+    """真实模式写入提速：轮询更密 + 落库探测更早，但重试次数 / unverified 记账语义不变。"""
+
+    def test_with_fast_wait_shortens_poll_interval_only(self):
+        class FakeCli:
+            def __init__(self):
+                self.calls = []
+            def wait(self, task_id, *, timeout=60, interval=1.5):
+                self.calls.append((task_id, timeout, interval))
+                return True
+        c = bootstrap._with_fast_wait(FakeCli())
+        c.wait("t1")
+        self.assertEqual(c.calls[-1], ("t1", 60, 0.35))
+        c.wait("t2", timeout=30, interval=1.2)
+        self.assertEqual(c.calls[-1], ("t2", 30, 1.2))
+        # 测试里的假客户端没有 wait 方法：原样返回，不报错
+        class NoWait:
+            pass
+        n = NoWait()
+        self.assertIs(bootstrap._with_fast_wait(n), n)
+        self.assertIsNone(bootstrap._with_fast_wait(None))
+
+    def test_demo_store_probes_sooner_and_still_retries(self):
+        class ProbeStore(bootstrap.DemoMemoryStore):
+            def __init__(self, hits):
+                self.verify_writes = True
+                self.unverified_writes = []
+                self.hits = list(hits)
+                self.adds = 0
+                self.probes = 0
+                self.sleeps = []
+            def _add(self, user_id, content, *, agent_id, session_id, metadata, timestamp_ms=None):
+                self.adds += 1
+                return "task-%d" % self.adds
+            def _landed(self, user_id, content, metadata, *, agent_id=None, session_id=None):
+                self.probes += 1
+                return self.hits.pop(0) if self.hits else False
+
+        sleeps = []
+        with mock.patch.object(bootstrap.time, "sleep", lambda s: sleeps.append(s)):
+            # 第二次探测命中：只写一次，没有 unverified；探测间隔是 0.5s / 0.9s
+            st = ProbeStore([False, True])
+            tid, landed = st._add_verified("tmo-x-core", "内容", agent_id="writer",
+                                           session_id="s", metadata={"fact_key": "draft_budget"})
+            self.assertEqual((tid, landed), ("task-1", True))
+            self.assertEqual(st.adds, 1)
+            self.assertEqual(st.probes, 2)
+            self.assertEqual(sleeps, [0.5, 0.9])
+            self.assertEqual(st.unverified_writes, [])
+            # 一直没被索引到：重试 4 次，如实记 1 条 unverified
+            sleeps.clear()
+            st2 = ProbeStore([])
+            tid2, landed2 = st2._add_verified("tmo-x-core", "内容", agent_id="writer",
+                                              session_id="s", metadata={"fact_key": "k", "write_id": "w1"})
+            self.assertFalse(landed2)
+            self.assertEqual(st2.adds, 4)
+            self.assertEqual(st2.probes, 8)
+            self.assertEqual(len(sleeps), 8)
+            self.assertEqual(len(st2.unverified_writes), 1)
+            self.assertEqual(st2.unverified_writes[0]["write_id"], "w1")
+
+    def test_demo_store_landed_does_not_accept_old_claim_of_same_fact_key(self):
+        """同 fact_key 的旧说法不能被当成本次写入落库（否则静默丢弃 8000 会被误判成功）。"""
+        fake = FakeMemorax()
+        old_meta = {"domain": "core", "fact_key": "budget", "claim": "3000",
+                    "write_id": "old-write", "written_at": "2026-12-01T00:00:00+00:00"}
+        fake.add_and_wait("tmo-landed-core", "调研结论：首期预算上限 3000 元",
+                          agent_id="researcher", session_id="s", app_id="t7-agent-memory",
+                          metadata=old_meta)
+        store = bootstrap.DemoMemoryStore(client=fake,
+                                          ledger_path=os.path.join(tempfile.mkdtemp(), "landed.json"),
+                                          app_id="t7-agent-memory")
+        new_meta = {"domain": "core", "fact_key": "budget", "claim": "8000",
+                    "write_id": "new-write", "written_at": "2026-12-02T00:00:00+00:00"}
+        content = "产品评审会拍板：首期预算调整为 8000 元"
+        # 库里只有 budget=3000 的旧记录 → 不能被当成 8000 已落库
+        self.assertFalse(store._landed("tmo-landed-core", content, new_meta))
+        # 旧说法即使同 fact_key / 同正文片段，只要 claim 不同也不算
+        self.assertFalse(store._landed(
+            "tmo-landed-core", "调研结论：首期预算上限 3000 元",
+            {"domain": "core", "fact_key": "budget", "claim": "8000", "write_id": "new-write"}))
+        # 新说法真的落库后（write_id 或同 claim 命中）才返回 True
+        fake.add_and_wait("tmo-landed-core", content, agent_id="pm", session_id="s",
+                          app_id="t7-agent-memory", metadata=new_meta)
+        self.assertTrue(store._landed("tmo-landed-core", content, new_meta))
+
+
 class PresenterHttpTest(unittest.TestCase):
     """HTTP 层边界：用真实 socket 起一个临时端口，只测路由与错误码。"""
 
@@ -502,10 +766,18 @@ class PresenterHttpTest(unittest.TestCase):
         cls.server.server_close()
         cls.thread.join(timeout=5)
 
-    def _req(self, method, path, body=None):
+    def _req(self, method, path, body=None, scope=True, token="auto"):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         try:
-            headers = {"Content-Type": "application/json"} if body is not None else {}
+            headers = {}
+            if body is not None:
+                headers["Content-Type"] = "application/json"
+            if token == "auto":
+                token = self.server.api_token
+            if token:
+                headers["X-MemoraX-Token"] = token
+            if scope:
+                headers["X-MemoraX-Scope"] = "console"
             payload = json.dumps(body).encode("utf-8") if body is not None else None
             conn.request(method, path, body=payload, headers=headers)
             resp = conn.getresponse()
@@ -513,6 +785,72 @@ class PresenterHttpTest(unittest.TestCase):
             return resp.status, json.loads(raw) if raw else {}
         finally:
             conn.close()
+
+    def test_api_token_required_and_injected_into_page(self):
+        """H3：/api/*（除公开的 /api/health）必须带页面令牌；令牌只注入同源 HTML。"""
+        st, data = self._req("GET", "/api/state", token=None)
+        self.assertEqual(st, 401)
+        self.assertEqual(data["code"], "unauthorized")
+        st, data = self._req("GET", "/api/state", token="wrong-token")
+        self.assertEqual(st, 401)
+        st, data = self._req("GET", "/api/progress", token=None)
+        self.assertEqual(st, 401)
+        st, data = self._req("POST", "/api/demo/step", {"action": "handoff"}, token=None)
+        self.assertEqual(st, 401)
+        # /api/health 公开（open_demo 探端口模式要用）
+        st, data = self._req("GET", "/api/health", token=None)
+        self.assertEqual(st, 200)
+        self.assertEqual(data["mode"], "offline")
+        # 页面 HTML 里注入同一个令牌 meta；直接打开页面就能用
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("GET", "/")
+            resp = conn.getresponse()
+            html = resp.read().decode("utf-8")
+            self.assertEqual(resp.status, 200)
+        finally:
+            conn.close()
+        self.assertIn('<meta name="memorax-token" content="%s">' % self.server.api_token, html)
+        # 静态资源（app.js / card.html）也注入，说明卡页面能读状态
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("GET", "/card.html")
+            resp = conn.getresponse()
+            card = resp.read().decode("utf-8")
+        finally:
+            conn.close()
+        self.assertIn('name="memorax-token"', card)
+
+    def test_private_text_redacted_unless_console_scope(self):
+        """H3：带令牌但没声明控制台视角时只返回计数与结构，不下发私有草稿 / 交接包正文。"""
+        st, full = self._req("GET", "/api/state", scope=True)
+        self.assertEqual(st, 200)
+        draft = full["private"]["researcher"]["items"][0]["text"]
+        self.assertTrue(draft)
+        self.assertIn("text", full["handoffs"][0])
+        self.assertIsNotNone(full["handoffs"][0]["packet"])
+
+        st, red = self._req("GET", "/api/state", scope=False)
+        self.assertEqual(st, 200)
+        self.assertEqual(red["summary"]["preset_private"], 4)       # 计数照常
+        self.assertEqual(red["summary"]["preset_handoffs"], 2)
+        for aid, info in red["private"].items():
+            for item in info["items"]:
+                self.assertNotIn("text", item)
+                self.assertTrue(item["redacted"])
+                self.assertGreater(item["chars"], 0)
+                self.assertEqual(item["readable_by"], [aid])
+        for h in red["handoffs"]:
+            self.assertNotIn("text", h)
+            self.assertIsNone(h["packet"])
+            self.assertTrue(h["redacted"])
+        for it in red["timeline"]:
+            if it["kind"] == "private":
+                self.assertEqual(it["label"], "私有草稿")
+        blob = json.dumps(red, ensure_ascii=False)
+        self.assertNotIn(draft[:10], blob)                          # 正文没有漏出去
+        # 带 Console 视角才拿得到正文（演示总控台页面用）
+        self.assertIn(draft, json.dumps(full, ensure_ascii=False))
 
     def test_search_top_k_edges(self):
         status, data = self._req("POST", "/api/search", {"query": "预算"})
@@ -532,7 +870,8 @@ class PresenterHttpTest(unittest.TestCase):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         try:
             conn.request("POST", "/api/search", body=b"{not json",
-                         headers={"Content-Type": "application/json"})
+                         headers={"Content-Type": "application/json",
+                                  "X-MemoraX-Token": self.server.api_token})
             resp = conn.getresponse()
             self.assertEqual(resp.status, 400)
             resp.read()
@@ -541,6 +880,40 @@ class PresenterHttpTest(unittest.TestCase):
         status, data = self._req("POST", "/api/demo/step", {"action": "nope"})
         self.assertEqual(status, 400)
         self.assertEqual(data["code"], "bad_action")
+
+    def test_request_origin_host_and_content_type_guard(self):
+        """本机接口挡跨站写与 DNS rebinding：跨源 Origin / 非 JSON 请求体 / 非本机 Host 都拒绝。"""
+        def post(headers, body=None):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+            try:
+                payload = json.dumps(body if body is not None else {"mode": "offline"}).encode("utf-8")
+                conn.request("POST", "/api/mode", body=payload, headers=headers)
+                resp = conn.getresponse()
+                raw = resp.read().decode("utf-8")
+                return resp.status, (json.loads(raw) if raw else {})
+            finally:
+                conn.close()
+
+        # 跨源 Origin → 403（任意网页不能借浏览器改本地服务状态）
+        st, data = post({"Content-Type": "application/json", "Origin": "https://evil.example"})
+        self.assertEqual(st, 403)
+        self.assertEqual(data["code"], "bad_origin")
+        # 跨站 no-cors 只能发 text/plain：非 JSON → 415
+        st, data = post({"Content-Type": "text/plain"})
+        self.assertEqual(st, 415)
+        self.assertEqual(data["code"], "bad_content_type")
+        # 同源 Origin 正常放行（带页面令牌）
+        st, data = post({"Content-Type": "application/json; charset=utf-8",
+                         "X-MemoraX-Token": self.server.api_token,
+                         "Origin": f"http://127.0.0.1:{self.port}"})
+        self.assertEqual(st, 200)
+        self.assertEqual(data["mode"], "offline")
+        # DNS rebinding：Host 不是本机 → 403（GET 状态也读不到）
+        import socket
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as s:
+            s.sendall(b"GET /api/state HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n")
+            raw = s.recv(4096)
+        self.assertIn(b"403", raw.split(b"\r\n", 1)[0])
 
     def test_health_and_state(self):
         status, data = self._req("GET", "/api/health")
@@ -573,6 +946,276 @@ class PresenterHttpTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(data["question"], "首期预算上限多少？")
         self.assertEqual(data["agent_id"], "pm")
+
+
+class LiveRunPerKeyTest(unittest.TestCase):
+    """真实模式按 Key 分场：每个 Key 一场、一个独立命名空间；换 Key / 新开一场 = 从第 0 步重来。
+
+    不联网：bootstrap.MemoraxClient 换成 _FakeLiveClient（所有场共用同一个假「账号库」，
+    模拟「换 Key 读到的仍是同一批远端记忆」——隔离只靠 app_id 命名空间）。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        _SHARED_FAKE["m"] = None
+        bootstrap.clear_runtime_key()
+        env = mock.patch.dict(os.environ, {}, clear=False)
+        env.start()
+        os.environ.pop("MEMORAX_API_KEY", None)
+        self.addCleanup(env.stop)
+        root = mock.patch.object(bootstrap, "ROOT", bootstrap.Path(self.tmp))
+        root.start()
+        self.addCleanup(root.stop)
+        client = mock.patch.object(bootstrap, "MemoraxClient", _FakeLiveClient)
+        client.start()
+        self.addCleanup(client.stop)
+        self.addCleanup(bootstrap.clear_runtime_key)
+
+    def _seeded(self, svc):
+        return _wait_for(lambda: (svc.state().get("seeding") or {}).get("done"), timeout=15)
+
+    def test_key_fingerprint_is_stable_and_hides_key(self):
+        fp = bootstrap.key_fingerprint("sk-live-key-aaa")
+        self.assertEqual(fp, bootstrap.key_fingerprint("  sk-live-key-aaa  "))
+        self.assertEqual(len(fp), 10)
+        self.assertNotEqual(fp, bootstrap.key_fingerprint("sk-live-key-bbb"))
+        self.assertNotIn("sk-live", fp)
+        self.assertNotIn("aaa", fp)
+
+    def test_new_key_gets_own_namespace_and_preset_history(self):
+        svc = build_service(live=True, api_key="sk-live-key-aaa")
+        self.assertTrue(svc.live)
+        self.assertEqual(svc.run_no, 1)
+        fp = bootstrap.key_fingerprint("sk-live-key-aaa")
+        self.assertEqual(svc.store.app_id, f"t7-agent-memory-{fp[:8]}-r1")
+        # 这一场有自己的 user_id 命名空间（1 号按 user_id 做语义去重，必须和白纸命名空间隔开）
+        shared_user, private_prefix = bootstrap.run_namespace(fp, 1)
+        self.assertEqual(shared_user, f"t7-mem-{fp[:8]}-r1-core")
+        self.assertEqual(private_prefix, f"t7-mem-{fp[:8]}-r1-private-")
+        meta = bootstrap.read_run_meta(svc.run_meta_path)
+        self.assertEqual(meta["shared_user"], shared_user)
+        self.assertEqual(meta["private_prefix"], private_prefix)
+        # 账本 / 快照落在 runs/live/<指纹>/r1 下，不再是仓库根目录那一份
+        self.assertIn(os.path.join("runs", "live", fp, "r1"), os.path.abspath(svc.store.ledger_path))
+        self.assertEqual(svc.run_meta_path, os.path.join(self.tmp, "runs", "live", fp, "r1", "meta.json"))
+        # 后台把 22 条预置历史灌进这一场；灌完 step 0 就是完整的 16 + 2 + 4
+        self.assertTrue(self._seeded(svc))
+        s = svc.state()
+        self.assertEqual(s["step"], 0)
+        self.assertEqual(s["summary"]["facts_count"], 16)
+        self.assertEqual(s["summary"]["preset_handoffs"], 2)
+        self.assertEqual(s["summary"]["preset_private"], 4)
+        self.assertEqual(s["summary"]["seeded_count"], 22)
+        self.assertEqual(s["seeding"]["written"], 22)
+        self.assertEqual(s["seeding"]["total"], 22)
+        self.assertTrue(s["seeding"]["done"])
+        self.assertFalse(s["seeding"]["active"])
+        self.assertEqual(s["seeding"]["run"], 1)
+        # 22 条确实写进了这一场自己的命名空间（不是 1 号默认的 t7-mem-v8-*）
+        mems = _SHARED_FAKE["m"].mems
+        self.assertTrue(any(m["user_id"] == shared_user for m in mems))
+        self.assertTrue(any(m["user_id"] == private_prefix + "researcher" for m in mems))
+        self.assertFalse(any(m["user_id"].startswith("t7-mem-v8") for m in mems))
+        # 同一把 Key 再进：还是这一场（进度不丢、不重复开）
+        again = build_service(live=True, api_key="sk-live-key-aaa")
+        self.assertEqual(again.run_no, 1)
+        self.assertEqual(again.store.app_id, svc.store.app_id)
+        self.assertEqual(again.state()["step"], 0)
+
+    def test_live_run_can_walk_all_steps_after_seed(self):
+        svc = build_service(live=True, api_key="sk-live-key-walk")
+        self.assertTrue(self._seeded(svc))
+        self.assertEqual(svc.step_handoff()["step"], 1)
+        r = svc.step_conflict()
+        self.assertTrue(r["detected"])
+        self.assertEqual(sorted(r["claims"]), ["3000", "8000"])
+        res = svc.resolve({"winner_claim": "8000", "reason": "评审会拍板把预算调到 8000"})
+        self.assertEqual(res["step"], 3)
+        self.assertEqual(svc.step_outcome()["step"], 4)
+        s = svc.state()
+        self.assertEqual(s["step"], 4)
+        self.assertTrue(s["finished"])
+        self.assertEqual(s["summary"]["resolved_conflicts"], 1)
+        self.assertEqual(s["summary"]["live_facts"], 3)   # budget / doc_progress / budget_final
+
+    def test_switch_key_restarts_and_new_run_gives_fresh_namespace(self):
+        a = build_service(live=True, api_key="sk-live-key-aaa")
+        self.assertTrue(self._seeded(a))
+        a.step_handoff()
+        a.step_conflict()
+        a.resolve({"winner_claim": "8000", "reason": "评审会决定按 8000 执行"})
+        a.step_outcome()
+        self.assertEqual(a.state()["step"], 4)
+        fp_a = bootstrap.key_fingerprint("sk-live-key-aaa")
+        # 换一把 Key：它自己的一场，从第 0 步开始，命名空间不同（同一远端账号库互不串）
+        b = build_service(live=True, api_key="sk-live-key-bbb")
+        self.assertEqual(b.run_no, 1)
+        self.assertNotEqual(b.store.app_id, a.store.app_id)
+        self.assertTrue(self._seeded(b))
+        sb = b.state()
+        self.assertEqual(sb["step"], 0)
+        self.assertFalse(sb["finished"])
+        self.assertEqual(sb["summary"]["facts_count"], 16)
+        self.assertEqual(sb["summary"]["resolved_conflicts"], 0)
+        self.assertEqual(sb["summary"]["preset_handoffs"], 2)
+        # 切回原来的 Key：还是它自己的第 1 场，进度不丢
+        a2 = build_service(live=True, api_key="sk-live-key-aaa")
+        self.assertEqual(a2.run_no, 1)
+        self.assertEqual(a2.store.app_id, a.store.app_id)
+        self.assertEqual(a2.state()["step"], 4)
+        # 同一个 Key 新开一场（new_run=True）：第 2 场、新命名空间、第 0 步
+        a3 = build_service(live=True, api_key="sk-live-key-aaa", new_run=True)
+        self.assertEqual(a3.run_no, 2)
+        self.assertEqual(a3.store.app_id, f"t7-agent-memory-{fp_a[:8]}-r2")
+        self.assertEqual(bootstrap.live_current_run_no(fp_a), 2)
+        self.assertTrue(self._seeded(a3))
+        s3 = a3.state()
+        self.assertEqual(s3["step"], 0)
+        self.assertFalse(s3["finished"])
+        self.assertEqual(s3["summary"]["facts_count"], 16)
+        self.assertEqual(s3["summary"]["resolved_conflicts"], 0)
+        # 旧场材料还在磁盘上（没删），只是不再是当前场
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "runs", "live", fp_a, "r1", "ledger.json")))
+
+    def test_steps_refused_while_history_is_still_seeding(self):
+        meta_path = os.path.join(self.tmp, "runs", "live", "manual", "r1", "meta.json")
+        os.makedirs(os.path.dirname(meta_path), exist_ok=True)
+        meta = {"fp": "manual", "run": 1, "app_id": "t7-agent-memory-manual-r1",
+                "seed": {"status": "seeding", "written": 3, "total": 22, "error": None}}
+        with open(meta_path, "w", encoding="utf-8") as f:
+            json.dump(meta, f)
+        store = MemoryStore(client=FakeMemorax(),
+                            ledger_path=os.path.join(self.tmp, "manual-ledger.json"),
+                            app_id="t7-agent-memory-manual-r1")
+        svc = PresenterService(store, live=True, state_path=os.path.join(self.tmp, "manual-state.json"))
+        svc.run_meta_path = meta_path
+        s = svc.state()
+        self.assertEqual(s["seeding"]["written"], 3)
+        self.assertTrue(s["seeding"]["active"])
+        self.assertFalse(s["seeding"]["done"])
+        for call in (svc.step_handoff, svc.step_conflict, svc.step_outcome):
+            with self.assertRaises(DemoError) as ctx:
+                call()
+            self.assertEqual(ctx.exception.status, 409)
+            self.assertEqual(ctx.exception.extra["code"], "seeding_in_progress")
+        with self.assertRaises(DemoError) as ctx:
+            svc.resolve({"winner_claim": "8000", "reason": "评审会拍板把预算调到 8000"})
+        self.assertEqual(ctx.exception.extra["code"], "seeding_in_progress")
+        # 写完 → 状态里变 done，守卫解除（step 还是 0，所以下一步是 out_of_order 而不是 seeding）
+        meta["seed"] = {"status": "done", "written": 22, "total": 22, "error": None}
+        with open(meta_path, "w", encoding="utf-8") as f:
+            json.dump(meta, f)
+        s2 = svc.state()
+        self.assertTrue(s2["seeding"]["done"])
+        self.assertFalse(s2["seeding"]["active"])
+        with self.assertRaises(DemoError) as ctx:
+            svc.step_conflict()
+        self.assertEqual(ctx.exception.extra["code"], "out_of_order")
+
+
+class LiveRunHttpTest(unittest.TestCase):
+    """HTTP 层：页面换 Key / 新开一场走通（假客户端顶替真实 MemoraxClient，不联网）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls._env_backup = os.environ.pop("MEMORAX_API_KEY", None)
+        cls._patches = [
+            mock.patch.object(bootstrap, "ROOT", bootstrap.Path(cls.tmp)),
+            mock.patch.object(bootstrap, "MemoraxClient", _FakeLiveClient),
+            mock.patch.object(server_mod, "_probe_live_key", lambda key: None),
+        ]
+        for p in cls._patches:
+            p.start()
+        _SHARED_FAKE["m"] = None
+        bootstrap.clear_runtime_key()
+        cls.server = make_server(
+            host="127.0.0.1", port=0, live=False,
+            ledger_path=os.path.join(cls.tmp, "off.json"),
+            snapshot_path=os.path.join(cls.tmp, "off-state.json"),
+            log_path=os.path.join(cls.tmp, "off-log.json"),
+        )
+        cls.port = cls.server.server_address[1]
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.thread.join(timeout=5)
+        bootstrap.clear_runtime_key()
+        if cls._env_backup is not None:
+            os.environ["MEMORAX_API_KEY"] = cls._env_backup
+        for p in reversed(cls._patches):
+            p.stop()
+
+    def _req(self, method, path, body=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        try:
+            headers = {"X-MemoraX-Token": self.server.api_token, "X-MemoraX-Scope": "console"}
+            if body is not None:
+                headers["Content-Type"] = "application/json"
+            payload = json.dumps(body).encode("utf-8") if body is not None else None
+            conn.request(method, path, body=payload, headers=headers)
+            resp = conn.getresponse()
+            raw = resp.read().decode("utf-8")
+            return resp.status, json.loads(raw) if raw else {}
+        finally:
+            conn.close()
+
+    def test_change_key_and_new_run_flow(self):
+        # 1) 离线起手：没有 seeding 块
+        st, data = self._req("GET", "/api/state")
+        self.assertEqual(st, 200)
+        self.assertEqual(data["mode"], "offline")
+        self.assertIsNone(data["seeding"])
+        # 1b) 没在写库时，写入进度接口直接说没在写（不阻塞、不拿锁）
+        st, prog = self._req("GET", "/api/progress")
+        self.assertEqual(st, 200)
+        self.assertEqual(prog, {"active": False})
+        # 2) 换一把新 Key 进真实模式：为这个 Key 开第 1 场（fresh_run），独立命名空间
+        st, data = self._req("POST", "/api/mode", {"mode": "live", "key": "sk-http-key-1"})
+        self.assertEqual(st, 200, data)
+        self.assertEqual(data["mode"], "live")
+        self.assertTrue(data["fresh_run"])
+        self.assertEqual(data["run"], 1)
+        self.assertTrue(data["app_id"].startswith("t7-agent-memory-"))
+        self.assertEqual(data["seeding"]["total"], 22)
+        # 等后台把预置历史灌完
+        self.assertTrue(_wait_for(lambda: (self._req("GET", "/api/state")[1].get("seeding") or {}).get("done")))
+        st, state = self._req("GET", "/api/state")
+        self.assertEqual(state["mode"], "live")
+        self.assertEqual(state["step"], 0)
+        self.assertEqual(state["summary"]["facts_count"], 16)
+        self.assertEqual(state["seeding"]["written"], 22)
+        app1 = state["app_id"]
+        # 3) 同一把 Key 再连：还是第 1 场，不是新开
+        st, data = self._req("POST", "/api/mode", {"mode": "live", "key": "sk-http-key-1"})
+        self.assertEqual(st, 200, data)
+        self.assertFalse(data["fresh_run"])
+        self.assertEqual(data["run"], 1)
+        self.assertEqual(data["app_id"], app1)
+        # 4) 这个 Key 新开一场：第 2 场、新命名空间、回到第 0 步
+        st, data = self._req("POST", "/api/demo/reset", {})
+        self.assertEqual(st, 200, data)
+        self.assertTrue(data["result"]["fresh_run"])
+        self.assertEqual(data["result"]["run"], 2)
+        self.assertEqual(data["state"]["step"], 0)
+        self.assertNotEqual(data["result"]["app_id"], app1)
+        # 5) 换另一把 Key：它自己的第 1 场
+        st, data = self._req("POST", "/api/mode", {"mode": "live", "key": "sk-http-key-2"})
+        self.assertEqual(st, 200, data)
+        self.assertTrue(data["fresh_run"])
+        self.assertEqual(data["run"], 1)
+        self.assertNotEqual(data["app_id"], app1)
+        # 6) 切回离线：照旧离线演示
+        st, data = self._req("POST", "/api/mode", {"mode": "offline"})
+        self.assertEqual(st, 200, data)
+        self.assertEqual(data["mode"], "offline")
+        st, state = self._req("GET", "/api/state")
+        self.assertEqual(state["mode"], "offline")
+        self.assertEqual(state["summary"]["facts_count"], 16)
 
 
 if __name__ == "__main__":

@@ -36,10 +36,11 @@
   function hx(hex) { var n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
   function clampc(c) { return [Math.max(0, Math.min(255, c[0])), Math.max(0, Math.min(255, c[1])), Math.max(0, Math.min(255, c[2]))]; }
 
+  // 三颗星统一在冰蓝（调研）/ 蓝绿（产品）/ 香槟金（写作）体系内，保留身份辨识但不跳色
   var PAL = {
-    ice:   { a: [8, 40, 58],   b: [40, 156, 172],  c: [206, 250, 246], atmo: [110, 232, 226], deep: [5, 18, 36] },
-    ocean: { a: [7, 26, 86],   b: [34, 98, 200],   c: [236, 244, 255], atmo: [116, 158, 255], deep: [4, 13, 46] },
-    gas:   { a: [78, 24, 6],   b: [206, 106, 28],  c: [255, 236, 190], atmo: [255, 176, 84],  deep: [50, 15, 4] }
+    ice:   { a: [10, 30, 50],  b: [44, 112, 148],  c: [204, 234, 244], atmo: [128, 192, 228], deep: [5, 15, 28] },
+    ocean: { a: [8, 32, 42],   b: [32, 112, 102],   c: [212, 238, 228], atmo: [116, 190, 178], deep: [4, 15, 21] },
+    gas:   { a: [68, 42, 20],  b: [178, 126, 64],  c: [246, 226, 190], atmo: [224, 180, 126], deep: [44, 26, 12] }
   };
 
   // 18 个球面陨石坑（大中小混排），保证不同朝向都有坑
@@ -69,8 +70,8 @@
   }
 
   function drawSphere(kind, hex, r) {
-    // 分辨率：行星 6x（192px），岩石 6x（≥54px），生成一次缓存
-    var S = kind === 'rock' ? Math.max(54, Math.round(r * 6)) : Math.round(r * 6);
+    // 分辨率：行星 8x（r=34 → 272px，1.5 倍屏上仍锐利），岩石 ≥54px，生成一次缓存
+    var S = kind === 'rock' ? Math.max(54, Math.round(r * 6)) : Math.round(r * 8);
     var cv = document.createElement('canvas');
     cv.width = S; cv.height = S;
     var ctx = cv.getContext('2d');
@@ -107,12 +108,12 @@
           col = mix3(col, P.deep, sm(0.55, 0.95, b2) * 0.42);
           var sw = fbm(lon * 2.4 + lat * 1.6, lat * 7.5, 5, 4);
           var fil = ridged(lon * 5.0 + warp, lat * 16.0, 23, 3);
-          col = mix3(col, [255, 216, 152], fil * 0.24 * (0.4 + 0.6 * sw));
+          col = mix3(col, [242, 216, 174], fil * 0.22 * (0.4 + 0.6 * sw));
           // 大红斑 + 小白斑
           var sx1 = lon - 0.85, sy1 = (lat + 0.30) * 2.1;
           var spot = Math.exp(-(sx1 * sx1 * 2.4 + sy1 * sy1 * 5.0));
-          col = mix3(col, [170, 50, 14], spot * 0.75);
-          col = mix3(col, [255, 222, 174], Math.exp(-(sx1 * sx1 * 7 + sy1 * sy1 * 14)) * 0.35);
+          col = mix3(col, [138, 74, 42], spot * 0.62);
+          col = mix3(col, [246, 222, 186], Math.exp(-(sx1 * sx1 * 7 + sy1 * sy1 * 14)) * 0.30);
           var sx2 = lon + 1.7, sy2 = (lat - 0.42) * 2.4;
           col = mix3(col, [255, 232, 196], Math.exp(-(sx2 * sx2 * 6 + sy2 * sy2 * 12)) * 0.5);
           // 极区压暗
@@ -126,13 +127,14 @@
           var land = sm(0.54, 0.585, cont + (cont2 - 0.5) * 0.10);
           var deepSea = mix3(P.deep, P.a, fbm(lon * 1.2, lat * 2.6, 31, 4));
           var sea = mix3(deepSea, P.b, sm(0.40, 0.56, cont) * 0.75);
-          var ld = mix3([34, 90, 56], [130, 132, 74], fbm(lon * 3.2, lat * 3.4, 39, 5));
-          ld = mix3(ld, [168, 148, 108], sm(0.60, 0.72, cont2) * 0.55);
-          ld = mix3(ld, [214, 204, 178], sm(0.58, 0.70, cont) * 0.35);
+          // 大陆：偏蓝绿的沉稳色块（产品 Agent 的「结构与秩序」）
+          var ld = mix3([26, 84, 74], [102, 134, 112], fbm(lon * 3.2, lat * 3.4, 39, 5));
+          ld = mix3(ld, [158, 156, 128], sm(0.60, 0.72, cont2) * 0.52);
+          ld = mix3(ld, [204, 214, 196], sm(0.58, 0.70, cont) * 0.32);
           col = mix3(sea, ld, land);
           // 海岸浅水
           var coast = sm(0.52, 0.545, cont) * (1 - land);
-          col = mix3(col, [78, 176, 206], coast * 0.55);
+          col = mix3(col, [92, 184, 176], coast * 0.55);
           // 云：扭曲 fbm，两层
           var cw = fbm(lon * 1.4 + 5.0, lat * 3.6 + 2.0, 41, 4) - 0.5;
           var cl = fbm(lon * 2.4 + cw * 3.0, lat * 5.2 + cw * 1.6, 43, 5);
@@ -176,19 +178,36 @@
           col = [baseC[0] * csh, baseC[1] * csh, baseC[2] * csh];
         }
 
-        // ---- 球面光照 ----
-        var lit = sm(-0.16, 0.62, diff);
-        var amb = 0.085;
-        var k = amb + 1.0 * lit;
+        // ---- 球面光照：明确的昼夜分界 + 晨昏线散射 + 大气边缘 + 夜面灯光 ----
+        var lit = sm(-0.04, 0.56, diff);          // 更硬的晨昏线：夜面真的暗下去
+        var amb = 0.045;
+        var limb = 0.78 + 0.22 * Math.pow(nz, 0.55);   // 临边昏暗
+        var k = (amb + 1.0 * lit) * limb;
         var rr = col[0] * k, gg = col[1] * k, bb = col[2] * k;
         if (P) {
-          // 大气边缘辉光
-          var rim = Math.pow(1 - nz, 3.0);
-          var rl = rim * (0.18 + 0.82 * lit);
-          rr += P.atmo[0] * rl * 0.66; gg += P.atmo[1] * rl * 0.66; bb += P.atmo[2] * rl * 0.66;
-          // 高光
-          var sp = Math.pow(Math.max(0, diff), kind === 'ocean' ? 26 : 12) * (kind === 'ocean' ? 0.62 : 0.20);
+          // 大气边缘辉光（受光侧更亮）
+          var rim = Math.pow(1 - nz, 3.4);
+          var rl = rim * (0.10 + 0.90 * lit);
+          rr += P.atmo[0] * rl * 0.78; gg += P.atmo[1] * rl * 0.78; bb += P.atmo[2] * rl * 0.78;
+          // 晨昏线散射：一圈很淡的过渡带
+          var term = Math.exp(-Math.pow((diff - 0.01) * 7.0, 2));
+          rr += P.atmo[0] * term * 0.16; gg += P.atmo[1] * term * 0.16; bb += P.atmo[2] * term * 0.16;
+          // 高光（海面更锐更亮，冰面次之，气态最柔）
+          var sp = Math.pow(Math.max(0, diff), kind === 'ocean' ? 46 : kind === 'ice' ? 22 : 9) *
+            (kind === 'ocean' ? 0.75 : kind === 'ice' ? 0.26 : 0.16);
           rr += 255 * sp; gg += 255 * sp; bb += 255 * sp;
+          // 夜面城市灯（海洋行星的大陆上）
+          if (kind === 'ocean') {
+            var night = sm(0.08, -0.22, diff);
+            var city = sm(0.64, 0.82, fbm(lon * 8.0, lat * 8.0, 71, 3)) * land * night;
+            rr += 150 * city * 0.58; gg += 236 * city * 0.58; bb += 224 * city * 0.52;
+          }
+          // 极光（冰巨星极区夜侧）
+          if (kind === 'ice') {
+            var aur = sm(0.62, 1.02, Math.abs(lat)) * sm(0.0, -0.35, diff) *
+              (0.55 + 0.45 * Math.sin(lon * 9.0 + lat * 5.0));
+            rr += 110 * aur * 0.65; gg += 180 * aur * 0.65; bb += 205 * aur * 0.65;
+          }
         } else {
           var sp2 = Math.pow(Math.max(0, diff), 9) * 0.20;
           rr += 255 * sp2; gg += 255 * sp2; bb += 255 * sp2;

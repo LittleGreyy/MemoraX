@@ -9,11 +9,12 @@
   <link rel="stylesheet" href="blackhole.css">
 </head>
 <body>
-<!-- 入场仪式：首屏 1.4 秒的标题幕，可点击跳过 -->
+<!-- 入场仪式：首屏 0.9 秒的标题幕，可点击跳过 -->
 <div class="intro" id="intro" aria-hidden="true">
-  <div class="intro-mark"><i class="intro-ring"></i><i class="intro-core"></i></div>
+  <div class="intro-mark"><i class="intro-ring"></i><i class="intro-ring2"></i><i class="intro-core"></i></div>
   <div class="intro-title">记忆<em>黑洞</em></div>
   <div class="intro-sub">MemoraX · T7 · Agent 记忆网络</div>
+  <div class="intro-load"><i></i></div>
 </div>
 
 <div id="stage" class="stage">
@@ -25,67 +26,148 @@
 
   <!-- 背景层：可点击的真实记忆节点，贴在黑洞引力场上 -->
   <svg id="orbits" class="orbits" aria-hidden="true"></svg>
+  <div class="agent-tip" id="agent-tip" hidden aria-hidden="true"></div>
 
-  <!-- 左侧信息 -->
-  <header class="brand">
-    <div class="brand-kicker"><span class="dot"></span>MemoraX · T7 呈现层</div>
-    <h1 class="brand-title">记忆<em>黑洞</em></h1>
-    <p class="brand-sub">三个 Agent 共用一座引力井。<br>信息跌进去，被压成<strong>事实</strong>；<br>只有<strong>写入</strong>才能留下证据。</p>
-    <div class="brand-meta" id="brand-meta"></div>
+  <!-- 顶部导航：品牌锚点 + 场景 / 系统 两组控制（低频功能收纳进「更多」） -->
+  <header class="topbar">
+    <a class="tb-brand" href="#" aria-label="MemoraX 记忆黑洞" title="回到宇宙总览">
+      <span class="tb-mark" aria-hidden="true"></span>
+      <span class="tb-name">MEMORAX</span>
+      <span class="tb-sub">T7 · Agent 记忆网络</span>
+    </a>
+    <div class="tb-right">
+    <nav class="nav" aria-label="全局控制">
+      <div class="nav-group" role="group" aria-label="场景控制">
+        <button id="btn-auto" class="btn btn-gold btn-sm" type="button" title="自动播放整条演示线：交接 → 冲突 → 裁决 → 结果变化">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg><span>自动演示</span>
+        </button>
+        <button id="btn-views" class="btn btn-quiet btn-sm" type="button" title="展开全部视图：记忆网络 / 冲突裁决 / 引用溯源 / 时间轴 / 第 1 天">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="1.4"/><rect x="14" y="4" width="7" height="7" rx="1.4"/><rect x="3" y="13" width="7" height="7" rx="1.4"/><rect x="14" y="13" width="7" height="7" rx="1.4"/></svg><span>全部视图</span>
+        </button>
+      </div>
+      <span class="nav-sep" aria-hidden="true"></span>
+      <div class="nav-group" role="group" aria-label="系统与数据">
+        <button id="btn-motion" class="btn btn-quiet btn-sm" type="button" aria-pressed="true" title="开关动效">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8.4"/><path d="M12 7.2v5l3.1 2"/></svg><span id="motion-label">动效 开</span>
+        </button>
+        <div class="nav-more">
+          <button id="btn-more" class="btn btn-quiet btn-sm" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="more-menu" title="更多：空实现测试、说明卡、数据声明、重置">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg><span>更多</span>
+            <svg class="chev" viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div class="nav-menu" id="more-menu" role="menu" aria-label="更多功能" hidden>
+            <div class="menu-label">系统</div>
+            <button id="btn-dayone" class="menu-item" role="menuitem" type="button" title="空实现测试：把记忆换成空白，同一个问题 Agent 还剩什么">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8.2"/><path d="M8.6 8.6l6.8 6.8"/><path d="M12 3.8v3.2M12 17v3.2"/></svg><span>空实现测试<em>第 1 天</em></span>
+            </button>
+            <a id="btn-card" class="menu-item" role="menuitem" href="card.html" target="_blank" rel="noopener" title="一页纸说明卡">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/></svg><span>说明卡<em>一页纸</em></span>
+            </a>
+            <div class="menu-sep" role="separator"></div>
+            <div class="menu-label">数据</div>
+            <button id="btn-declare" class="menu-item" role="menuitem" type="button" title="数据声明：哪些是预置剧本、哪些是现场产生">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3l8 3.5v5.2c0 4.4-3.2 7.8-8 9.3-4.8-1.5-8-4.9-8-9.3V6.5z"/><path d="M12 8.2v4.6"/><circle cx="12" cy="15.9" r=".9" fill="currentColor" stroke="none"/></svg><span>数据声明</span>
+            </button>
+            <button id="btn-reset" class="menu-item danger" role="menuitem" type="button" title="重置演示到预置历史">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 12a8 8 0 0113.6-5.7L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M20 12a8 8 0 01-13.6 5.7L4 15.5"/><path d="M4 20v-4.5h4.5"/></svg><span>重置演示</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </nav>
+    <button id="btn-mode" class="mode-chip" type="button" aria-haspopup="dialog" title="当前是离线模拟（FakeMemorax，不是真实 MemoraX），点击切换数据来源">
+      <i aria-hidden="true"></i><span id="mode-chip-label">离线模拟</span>
+    </button>
+    </div>
   </header>
 
-  <div class="core-copy">
-    <div class="kicker"><i></i>核心命题</div>
-    <div class="claim" id="claim-line">三个 Agent，<em>共享</em>一个记忆核心</div>
-    <div class="claim-sub" id="claim-sub">拿走记忆，三个 Agent 各自失忆，接力就断了。</div>
-    <div class="pills" id="pills"></div>
-  </div>
+  <!-- 左侧信息列：品牌主视觉 + 记忆核心统计 + Agent 协作状态 -->
+  <aside class="leftcol" aria-label="系统概览">
+    <section class="hero">
+      <div class="hero-kicker"><span class="dot" aria-hidden="true"></span>SHARED MEMORY CORE<i>·</i><span id="hero-mode">离线模拟</span></div>
+      <h1 class="hero-title">记忆<em>黑洞</em></h1>
+      <p class="hero-sub">三个 AI Agent 共用一座引力井：<strong>调研</strong>找信息、<strong>产品</strong>做决策、<strong>写作</strong>成文。写进去的压成事实，只有落库才算数。</p>
+    </section>
 
-  <!-- 右下：当前一幕（剧本） -->
-  <aside class="sheet" id="sheet" aria-live="polite">
-    <div class="sheet-head">
-      <div class="sheet-step" id="sheet-step">第 0 步 · 预置历史</div>
-      <div class="sheet-title" id="sheet-title">三个 Agent 留下的 21 天记忆</div>
-    </div>
-    <p class="sheet-desc" id="sheet-desc"></p>
-    <div class="sheet-facts" id="sheet-facts"></div>
-    <div class="sheet-actions" id="sheet-actions"></div>
+    <section class="stat-block" aria-label="记忆核心统计">
+      <div class="sec-head"><span>记忆核心</span><em id="stat-note">预置历史</em></div>
+      <div class="meter-row">
+        <div class="meter-top"><span>共享事实</span><b><span id="bm-facts">16</span><i id="bm-cap"> / 30</i></b></div>
+        <div class="meter" role="presentation"><i id="core-bar"></i></div>
+      </div>
+      <div class="stat-row">
+        <div class="stat"><b id="bm-hand">2</b><span>交接包</span></div>
+        <div class="stat"><b id="bm-priv">4</b><span>私有草稿</span></div>
+        <div class="stat"><b id="bm-conf">0</b><span id="bm-conf-sub">未决冲突</span></div>
+      </div>
+    </section>
+
+    <section class="agents-block" aria-label="Agent 协作状态">
+      <div class="sec-head"><span>Agent 协作</span><em>点击聚焦星体</em></div>
+      <div class="agent-rows" id="agent-rows"></div>
+    </section>
+
+    <p class="left-note">拿走记忆，三个 Agent 各自失忆，接力就断了。</p>
   </aside>
 
-  <!-- 顶部工具 -->
-  <nav class="tools" aria-label="工具">
-    <button id="btn-auto" class="tool" type="button" title="自动播放整条演示线">
-      <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg><span>自动演示</span>
-    </button>
-    <button id="btn-views" class="tool" type="button" title="展开五个视图（记忆网络 / 冲突裁决 / 引用溯源 / 时间轴 / 第 1 天）">
-      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="1"/><rect x="14" y="4" width="7" height="7" rx="1"/><rect x="3" y="13" width="7" height="7" rx="1"/><rect x="14" y="13" width="7" height="7" rx="1"/></svg><span>全部视图</span>
-    </button>
-    <button id="btn-dayone" class="tool" type="button" title="空实现测试：把记忆换成空白，同一个问题 Agent 还剩什么">
-      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8.2"/><path d="M8.6 8.6l6.8 6.8"/><path d="M12 3.8v3.2M12 17v3.2"/></svg><span>空实现测试</span>
-    </button>
-    <button id="btn-motion" class="tool" type="button" title="开关动效">
-      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span id="motion-label">动效 开</span>
-    </button>
-    <a id="btn-card" class="tool" href="card.html" target="_blank" rel="noopener" title="一页纸说明卡">
-      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/></svg><span>说明卡</span>
-    </a>
-    <button id="btn-declare" class="tool" type="button" title="数据声明：哪些是预置剧本、哪些是现场产生">
-      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3l8 3.5v5.2c0 4.4-3.2 7.8-8 9.3-4.8-1.5-8-4.9-8-9.3V6.5z"/><path d="M12 8.2v4.6"/><circle cx="12" cy="15.9" r=".9" fill="currentColor" stroke="none"/></svg><span>数据声明</span>
-    </button>
-    <button id="btn-reset" class="tool" type="button" title="重置演示">
-      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 12a8 8 0 0113.6-5.7L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M20 12a8 8 0 01-13.6 5.7L4 15.5"/><path d="M4 20v-4.5h4.5"/></svg><span>重置</span>
-    </button>
-  </nav>
+  <!-- 右侧：记忆控制台（当前步骤 + 分组记忆详情，可折叠 / 切换） -->
+  <aside class="console" id="console" aria-label="记忆控制台">
+    <div class="console-head">
+      <div class="ch-left">
+        <span class="ch-eyebrow"><i class="ch-led" id="console-led" aria-hidden="true"></i>MEMORY CONSOLE</span>
+        <span class="ch-state" id="console-state">读取核心…</span>
+      </div>
+      <button id="console-toggle" class="btn btn-quiet btn-icon" type="button" aria-expanded="true" aria-controls="console-body" title="折叠 / 展开记忆控制台">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+      </button>
+    </div>
 
-  <div class="step-rail" id="step-rail" role="tablist" aria-label="演示路径"></div>
+    <div class="console-body" id="console-body">
+      <section class="sheet" id="sheet" aria-live="polite">
+        <div class="sheet-step" id="sheet-step">第 0 步 · 预置历史</div>
+        <div class="sheet-title" id="sheet-title">三个 Agent 留下的 21 天记忆</div>
+        <p class="sheet-desc" id="sheet-desc"></p>
+        <div class="sheet-facts" id="sheet-facts"></div>
+        <div class="sheet-actions" id="sheet-actions"></div>
+        <div class="act-wait" id="act-wait" role="status" aria-live="polite" hidden>
+          <i class="aw-spin" aria-hidden="true"></i>
+          <div class="aw-main">
+            <b id="aw-title">正在写入 MemoraX 真实库…</b>
+            <span id="aw-sub">每条要等真实库确认落库</span>
+            <div class="aw-bar"><i id="aw-fill"></i></div>
+          </div>
+          <em id="aw-time">0s</em>
+        </div>
+      </section>
+      <div class="acc-list" id="console-acc"></div>
+    </div>
+  </aside>
+
+  <!-- 窄屏：控制台入口 -->
+  <button class="console-fab btn btn-quiet" id="console-fab" type="button" aria-controls="console" title="展开记忆控制台">
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16M10 10v10"/></svg><span>记忆控制台</span><b id="fab-count">16</b>
+  </button>
+
+  <!-- 底部时间线：预置历史 → 交接 → 冲突 → 裁决 → 结果变化 -->
+  <nav class="timeline" id="timeline" aria-label="记忆演化时间线"></nav>
 
   <div class="toast" id="toast" role="status"></div>
+
+  <!-- 真实模式分场：新 Key 第一次进入时，正在把 22 条预置历史写进它自己的命名空间 -->
+  <div class="seed-banner" id="seed-banner" role="status" aria-live="polite" hidden>
+    <i class="seed-spin" aria-hidden="true"></i>
+    <div class="seed-main">
+      <b id="seed-title">正在为这个 Key 准备预置历史</b>
+      <span id="seed-sub">0 / 22 · 写进它自己的命名空间，写完自动开始演示</span>
+      <div class="seed-bar" aria-hidden="true"><i id="seed-bar-fill"></i></div>
+    </div>
+  </div>
 
   <!-- 五个视图抽屉 -->
   <section class="drawer" id="drawer" hidden aria-label="全部视图">
     <div class="drawer-bar">
       <div class="drawer-tabs" id="drawer-tabs" role="tablist"></div>
-      <button id="btn-close" class="tool" type="button">收起</button>
+      <button id="btn-close" class="btn btn-quiet btn-sm" type="button">收起</button>
     </div>
     <div class="drawer-body" id="drawer-body"></div>
   </section>
@@ -94,17 +176,54 @@
   <aside class="node-panel" id="node-panel" hidden aria-label="记忆详情"></aside>
 
   <!-- 数据声明（红线）：预置剧本 vs 现场产生 -->
+  <div class="modal-veil" id="declare-veil" hidden></div>
   <aside class="node-panel declare-panel" id="declare-panel" hidden role="dialog" aria-modal="true" aria-label="数据声明">
     <div class="np-top"><span>DATA DECLARATION</span><button class="np-close" id="declare-close" type="button">关闭</button></div>
     <h3>数据声明</h3>
     <p class="declare-lead">这一页里，<strong>哪些是演示剧本，哪些是现场真的写进记忆库</strong>，先说清楚：</p>
     <ul class="declare-list">
-      <li><b>预置历史（剧本，不是真实数据）</b>：16 条共享事实、2 份交接包、4 条私有草稿，来自 <code>scripts/seed_history.py</code> 的演示剧本，每条带 <code>origin=preset:demo-history-v1</code>。页面标「预置」。<b>不是真实调研，也不是真实用户反馈。</b></li>
-      <li><b>现场产生（真写进协议层）</b>：交接包、评审会报出的 8000 元、裁决记录、v2 定稿，全部走 1 号 <code>MemoryStore</code> 的真实接口写入，不带 origin。页面标「现场」。</li>
+      <li><b>预置历史（剧本，不是真实数据）</b>：16 条共享事实、2 份交接包、4 条私有草稿，来自 <code>scripts/seed_history.py</code> 的演示剧本，每条带 <code>origin=preset:demo-history-v1</code>。页面标「预置」。<b>不是真实调研，也不是真实用户反馈。</b>真实模式下这 22 条也是通过真实 MemoraX 接口写入的预置剧本。</li>
+      <li><b>现场产生（真写进协议层）</b>：交接包、评审会报出的 8000 元、裁决记录、v2 定稿，全部走 1 号 <code>MemoryStore</code> 的真实接口写入，不带 origin。页面标「现场」。真实模式下这些是真写 / 真检索 MemoraX；离线模式下由本地假服务模拟。</li>
+      <li><b>离线 ≠ 真实 MemoraX</b>：离线模式下的写入与检索由本地 <code>FakeMemorax</code> 假服务完成，仅用于自动化测试与断网兜底，<b>不代表 MemoraX 真实返回</b>；只有真实模式才是真连 MemoraX。</li>
+      <li><b>自动演示的裁决是预设路径</b>：点「自动演示」时按剧本固定采纳 8000 元（产品评审会口径），演示的是「发现冲突 → 并排保留 → 裁决写回」的流程，不是算法自动比出胜者；手动裁决可选任一边并填写理由。</li>
       <li><b>评测数据</b>：15 道对比题是自建回归题，有记忆/无记忆两组跑同一批题；不宣称任何「用户调研」数字。</li>
     </ul>
     <p class="declare-note" id="declare-note"></p>
     <p class="declare-links"><a href="card.html" target="_blank" rel="noopener">打开一页纸说明卡 →</a></p>
+  </aside>
+
+  <!-- 数据源切换：离线演示 ↔ 真实 MemoraxClient（页面内直接切，不用改启动命令） -->
+  <div class="modal-veil" id="mode-veil" hidden></div>
+  <aside class="node-panel mode-panel" id="mode-panel" hidden role="dialog" aria-modal="true" aria-label="切换数据来源">
+    <div class="np-top"><span>DATA SOURCE</span><button class="np-close" id="mode-close" type="button">关闭</button></div>
+    <h3>这个页面连哪边？</h3>
+    <p class="mode-lead">随时可以切，切回同一场时进度照旧。<strong>命题手册要求核心链路基于 MemoraX 真实记忆能力</strong>：答辩与录屏请用<strong>真实模式</strong>（真连 MemoraX）；离线只是本机模拟，用于测试 / 断网兜底。<strong>真实模式按 Key 分场</strong>：每个 Key 各自一场、各自一个独立命名空间，<strong>换一个 Key 就从第 0 步重新开始</strong>（旧场记忆不删，只是隔开；新场第一次约 4 分钟灌入预置历史）。</p>
+    <div class="mode-opts" role="radiogroup" aria-label="数据来源">
+      <button class="mode-opt" data-mode="live" role="radio" type="button" aria-checked="false">
+        <span class="mo-mark" aria-hidden="true"></span>
+        <span class="mo-main"><b>真实模式（MemoraX） <em>答辩主路径 · 按 Key 分场</em></b><span>用你的 MemoraX Key 连真实记忆库：写入、检索、裁决都真连 MemoraX 并真实写进去。每个 Key 一场，换 Key 或点「新开一场」都能从第 0 步重演。</span></span>
+      </button>
+      <button class="mode-opt" data-mode="offline" role="radio" type="button" aria-checked="true">
+        <span class="mo-mark" aria-hidden="true"></span>
+        <span class="mo-main"><b>离线模拟（FakeMemorax） <em>仅测试 / 断网兜底</em></b><span>本地假服务 + 预置历史 16 条，<strong>不是真实 MemoraX 返回</strong>。可反复重置，只用于自动化测试与没网 / 没 Key 时兜底演示。</span></span>
+      </button>
+    </div>
+    <div class="mode-key" id="mode-key-box" hidden>
+      <label class="mk-label" for="mode-key">MemoraX API Key</label>
+      <div class="mk-field">
+        <input id="mode-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="粘贴你的 Key" maxlength="512" aria-describedby="mode-key-hint">
+        <button class="mk-eye" id="mode-key-eye" type="button" aria-label="显示或隐藏 Key" aria-pressed="false">显示</button>
+      </div>
+      <p class="mk-hint" id="mode-key-hint"><span id="mode-key-state">还没有配置 Key，在本机 platform.memoraxai.com 控制台创建一个贴进来。</span></p>
+      <label class="mk-remember" for="mode-remember"><input id="mode-remember" type="checkbox" checked><span>记住到本机 <code>.env</code>，下次不用再填（已在 .gitignore，不会提交到仓库）</span></label>
+    </div>
+    <p class="mode-run-note" id="mode-run-note" hidden></p>
+    <button class="mode-restart" id="mode-restart" type="button" hidden>这个 Key 新开一场（从第 0 步重新开始）</button>
+    <p class="mode-err" id="mode-err" hidden></p>
+    <div class="mode-actions">
+      <button class="btn btn-quiet btn-sm" id="mode-cancel" type="button">取消</button>
+      <button class="btn btn-gold btn-sm" id="mode-go" type="button">切换</button>
+    </div>
   </aside>
 </div>
 

@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -26,6 +27,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from src.memory_store import MemoryStore
+from webapp.acl import AclStore
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONTRACT = Path(__file__).with_name("demo_contract.json")
@@ -116,7 +118,7 @@ class DemoError(Exception):
 
 class PresenterService:
     def __init__(self, store, *, contract=None, contract_path=None, state_path=None,
-                 live=False, log_path=None):
+                 live=False, log_path=None, lock=None):
         self.store = store
         self.live = live
         self.state_path = str(state_path) if state_path else None
@@ -126,7 +128,13 @@ class PresenterService:
         else:
             with open(contract_path or DEFAULT_CONTRACT, encoding="utf-8") as f:
                 self.contract = json.load(f)
-        self._lock = threading.RLock()
+        # 真实模式分场：bootstrap 会传进来这一场共享的锁（和后台灌预置历史线程共用），
+        # 也会在构造后补上 run_meta_path / run_no / run_app_id；离线模式保持默认。
+        self._lock = lock or threading.RLock()
+        self.run_meta_path = None
+        self.run_no = None
+        self.run_app_id = None
+        self._seed_done = None
         self._live_state = self._load_state()
         # ---- 读缓存（真实模式下 /api/state 每次 4.2s 的修复）----
         # 一次 _build_state 要 3 次 search_private + 2 次 read_handoff + 1 次 search_core，
@@ -141,6 +149,8 @@ class PresenterService:
         self._priv_cache = {}         # agent_id -> (monotonic_ts, list)
         self._handoff_cache = {}      # to_agent -> (monotonic_ts, list)
         self._search_cache = {}       # (query, top_k) -> (monotonic_ts, dict)
+        # 真实模式写入进度（前端在等写入时 0.3s 轮询一次，看到「写到哪一步、写了多久」）
+        self._progress = None
 
     def _invalidate(self, *, state=True, core=False, handoff_to=None, private=False):
         """写操作后清缓存：只清受影响的层，没被写到的检索结果继续复用。"""
@@ -153,29 +163,118 @@ class PresenterService:
         if private:
             self._priv_cache.clear()
 
+    # ---------- 写入进度（真实模式：一条写入要等 MemoraX 索引 + 核对，前端据此显示写到哪了） ----------
+    def _progress_set(self, action, label, done, total):
+        self._progress = {"active": True, "action": action, "label": label,
+                          "done": max(0, int(done)), "total": max(1, int(total)),
+                          "started_at": time.time()}
+
+    def _progress_clear(self):
+        self._progress = None
+
+    def progress(self):
+        """当前写入进度（只读、不拿大厅锁：写入进行中也能秒回）。超过 90 秒没更新视为已失效。"""
+        p = self._progress
+        if not p:
+            return {"active": False}
+        elapsed = max(0.0, time.time() - p.get("started_at", time.time()))
+        if elapsed > 90:
+            return {"active": False}
+        out = dict(p)
+        out["elapsed"] = round(elapsed, 1)
+        return out
+
     # ---------- 检索结果缓存（真实模式每次远端检索 0.6–0.9s）----------
     def _files_stamp(self):
         """本地状态文件的指纹（mtime_ns + size）。外部脚本改了账本 / 快照 / 日志时，
         缓存能立刻察觉并重建，不会一直给旧状态。三次 stat，开销 ~10µs。"""
         out = []
         paths = [getattr(self.store, "ledger_path", None), self.state_path, self.log_path,
-                 str(EVAL_REPORT)]
+                 str(EVAL_REPORT), getattr(self, "run_meta_path", None)]
         for p in paths:
             try:
                 st = os.stat(p)
                 out.append((st.st_mtime_ns, st.st_size))
-            except OSError:
+            except (OSError, TypeError):
                 out.append(None)
         return tuple(out)
 
+    # ---------- 真实模式分场：预置历史后台写入进度 ----------
+    def _seeding_info(self):
+        """读这一场的 meta.json（真实分场才有；离线 / 显式账本返回 None）。
+
+        {active, done, failed, written, total, unverified, error, run, app_id}
+        """
+        path = getattr(self, "run_meta_path", None)
+        if not path:
+            return None
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        seed = data.get("seed")
+        if not isinstance(seed, dict):
+            return None
+        try:
+            total = int(seed.get("total") or 0)
+            written = int(seed.get("written") or 0)
+        except (TypeError, ValueError):
+            total, written = 0, 0
+        status = str(seed.get("status") or "pending")
+        return {
+            "active": status in ("pending", "seeding"),
+            "done": status == "done",
+            "failed": status == "failed",
+            "written": written,
+            "total": total,
+            "unverified": int(seed.get("unverified") or 0),
+            "error": seed.get("error"),
+            "run": data.get("run"),
+            "app_id": data.get("app_id"),
+        }
+
+    def _refuse_while_seeding(self):
+        """预置历史还没写完时不让推进演示步骤（不然第 0 步写交接会基于空库，冲突也检不出来）。"""
+        info = self._seeding_info()
+        if not info:
+            return
+        if info["active"]:
+            self._err("seeding_in_progress",
+                      f"正在为这个 Key 灌入预置历史（{info['written']}/{info['total']}），写完才能开始演示",
+                      409, "页面顶部有进度，约 4 分钟；写完会自动提示，不用刷新")
+        if info["failed"]:
+            self._err("seeding_failed", "预置历史没写完：" + str(info.get("error") or "未知原因"), 502,
+                      "切一下模式或点「更多 → 新开一场」会重新灌")
+
     def _private_hits(self, agent_id, top_k=10):
-        """search_private 的带缓存版本。私有域本服务只读不写，命中缓存直接用。"""
+        """search_private 的带缓存版本。私有域本服务只读不写，命中缓存直接用。
+
+        真实 MemoraX 会把一次写入拆成多条 fact（同 write_id）：实测一条私有草稿会返回
+        2 条命中（原文 + 摘要），协议层 search_private 没做 write_id 去重（search_core /
+        read_handoff 有），所以这里按 write_id 去重后再交给状态统计，否则页面「私有草稿」
+        数量会翻倍（实测 4 条显示成 6 条）。多取一些候选，避免重复命中挤掉后面的草稿。
+        """
         now = time.monotonic()
         hit = self._priv_cache.get(agent_id)
         if hit and now - hit[0] < PRIVATE_CACHE_TTL:
             return hit[1]
-        hits = self.store.search_private(agent_id, "草稿 备忘 提纲 记录", top_k=top_k)
-        hits = list(hits)
+        raw = self.store.search_private(agent_id, "草稿 备忘 提纲 记录",
+                                        top_k=max(top_k * 2, 10))
+        seen = set()
+        hits = []
+        for h in raw:
+            meta = self.store._metadata(h)
+            key = meta.get("write_id") or h.get("id")
+            if key and key in seen:
+                continue
+            if key:
+                seen.add(key)
+            hits.append(h)
+            if len(hits) >= top_k:
+                break
         self._priv_cache[agent_id] = (now, hits)
         return hits
 
@@ -210,8 +309,16 @@ class PresenterService:
                 if isinstance(data, dict):
                     state.update(data)
                 return state
-            except (OSError, ValueError):
-                pass
+            except (OSError, ValueError) as exc:
+                # 快照坏了（写到一半断电 / 被手改坏）：和账本一样留一份 .corrupt 备份再从头开始，
+                # 不能静默当成「还没开始」把现场进度吞掉（否则还可能让步骤重复写库）
+                backup = f"{self.state_path}.corrupt-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+                try:
+                    os.replace(self.state_path, backup)
+                except OSError:
+                    backup = "(备份失败)"
+                print(f"[警告] 现场快照 {self.state_path} 读取失败（{exc}），已另存为 {backup}，"
+                      f"本次从第 0 步开始", file=sys.stderr)
         return copy.deepcopy(_EMPTY_LIVE)
 
     def _save_state(self):
@@ -231,6 +338,7 @@ class PresenterService:
             return
         record = {"at": _now_iso(), "event": event}
         record.update(detail)
+        tmp = None
         try:
             events = []
             if os.path.exists(self.log_path):
@@ -238,10 +346,20 @@ class PresenterService:
                     loaded = json.load(f)
                 events = loaded if isinstance(loaded, list) else []
             events.append(record)
-            with open(self.log_path, "w", encoding="utf-8") as f:
+            # 原子写：日志也是操作审计的一部分，不能写到一半把整份日志截断
+            tmp = f"{self.log_path}.{os.getpid()}.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(events, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self.log_path)
         except (OSError, ValueError):
-            pass
+            if tmp:
+                try:
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
+                except OSError:
+                    pass
 
     # ---------- 对外：只读状态 ----------
     def state(self):
@@ -252,6 +370,14 @@ class PresenterService:
         本身交出去（否则下一次命中拿到的是被改过的脏状态）。
         """
         with self._lock:
+            # 预置历史刚写完：灌种子期间算出来的私有域 / 交接包 / 检索预览缓存都是「空库版」，必须全部作废
+            info = self._seeding_info()
+            done = bool(info and info.get("done"))
+            if done != self._seed_done:
+                self._seed_done = done
+                if done:
+                    self._invalidate(state=True, core=True, private=True)
+                    self._handoff_cache.clear()
             if self._state_cache is not None and self._state_stamp == self._files_stamp():
                 return copy.deepcopy(self._state_cache)
             built = self._build_state()
@@ -370,6 +496,7 @@ class PresenterService:
         return {
             "mode": "live" if self.live else "offline",
             "mode_note": getattr(self, "mode_note", ""),
+            "seeding": self._seeding_info(),
             "app_id": getattr(store, "app_id", None),
             "declared": self.contract.get("declared", ""),
             "agents": self.contract.get("agents", {}),
@@ -421,7 +548,7 @@ class PresenterService:
         fk = res.get("fact_key")
         q = res.get("verify_query") or self._verify_query(fk)
         after = [h for h in self.search_preview(q)["hits"] if h.get("fact_key") == fk]
-        return {"query": q, "fact_key": fk, "before": res.get("preview_before") or [],
+        return {"query": q, "fact_key": fk, "before": res.get("preview_before"),
                 "after": after, "after_now": after, "resolved": True}
 
     def _timeline(self, facts, handoffs, private=None):
@@ -696,6 +823,7 @@ class PresenterService:
     # ---------- 现场步骤：交接 ----------
     def step_handoff(self):
         with self._lock:
+            self._refuse_while_seeding()
             step = int(self._live_state.get("step", 0))
             if step >= 1:
                 return {"ok": True, "already": True, "step": step}
@@ -706,18 +834,21 @@ class PresenterService:
             # 写之前先清缓存（写失败回滚时也保持「无缓存」，下一次 state 重建即可，不会读到旧值）
             self._invalidate(state=True, core=True, handoff_to="writer")
             state_before = copy.deepcopy(self._live_state)
+            total = 1 + len(cfg["facts"])
+            self._progress_set("handoff", "交接包", 0, total)
             try:
                 # 1 号协议层：交接包写入 + 等 MemoraX 写成功（写入类接口内部已轮询到 success）
                 # 幂等：上一次可能写库成功但现场快照没存下来，重试时已落库的不再重复写
                 if self._live_handoff_exists("pm", "writer", cfg["packet"].get("task")) is None:
                     store.write_handoff(from_agent="pm", to_agent="writer", session_id="live-handoff",
                                         packet=cfg["packet"])
-                for f in cfg["facts"]:
-                    if self._fact_already(f["fact_key"], f["claim"]):
-                        continue
-                    store.write_core(f["content"], agent_id=f["agent_id"], session_id=f["session_id"],
-                                     fact_key=f["fact_key"], source=f["source"], claim=f["claim"],
-                                     check_conflict=False)
+                self._progress_set("handoff", "交接包", 1, total)
+                for i, f in enumerate(cfg["facts"]):
+                    if not self._fact_already(f["fact_key"], f["claim"]):
+                        store.write_core(f["content"], agent_id=f["agent_id"], session_id=f["session_id"],
+                                         fact_key=f["fact_key"], source=f["source"], claim=f["claim"],
+                                         check_conflict=False)
+                    self._progress_set("handoff", "现场事实 " + str(f["fact_key"]), 2 + i, total)
                 now = _now_iso()
                 self._live_state["handoffs"].append({
                     "id": "live-handoff-pm-writer", "from": "pm", "to": "writer", "at": now,
@@ -737,6 +868,8 @@ class PresenterService:
                 # 写库或落盘失败：现场状态回到这一步之前，下一次重试从头走（已落库的会被幂等跳过）
                 self._live_state = state_before
                 raise
+            finally:
+                self._progress_clear()
             self._log_event("handoff", from_agent="pm", to_agent="writer",
                             fact_keys=[f["fact_key"] for f in cfg["facts"]])
             return {"ok": True, "already": False, "step": 1}
@@ -744,6 +877,7 @@ class PresenterService:
     # ---------- 现场步骤：冲突 ----------
     def step_conflict(self):
         with self._lock:
+            self._refuse_while_seeding()
             step = int(self._live_state.get("step", 0))
             if step >= 2:
                 return {"ok": True, "already": True, "step": step}
@@ -755,6 +889,7 @@ class PresenterService:
             store = self.store
             self._invalidate(state=True, core=True)
             state_before = copy.deepcopy(self._live_state)
+            self._progress_set("conflict", "写入 8000 并自动检出冲突", 0, 1)
             try:
                 # 幂等：上次可能已把 8000 写进库、甚至已登记冲突，但现场快照没存下来。
                 # 已落库（索引里是 8000 且账本里已登记 8000 这条说法）就不再重复写。
@@ -766,6 +901,7 @@ class PresenterService:
                     store.write_core(f["content"], agent_id=f["agent_id"], session_id=f["session_id"],
                                      fact_key=f["fact_key"], source=f["source"], claim=f["claim"],
                                      check_conflict=True)
+                self._progress_set("conflict", "核对冲突账本", 1, 1)
                 conflict = store.get_conflict(f["fact_key"])
                 if conflict is None:
                     conflict = store.last_conflict
@@ -781,6 +917,8 @@ class PresenterService:
             except Exception:
                 self._live_state = state_before
                 raise
+            finally:
+                self._progress_clear()
             self._log_event("conflict", fact_key=f["fact_key"], claim=f["claim"],
                             claims=[x.get("claim") for x in (conflict or {}).get("claims", [])])
             return {
@@ -792,6 +930,7 @@ class PresenterService:
     # ---------- 现场步骤：裁决 ----------
     def resolve(self, payload):
         with self._lock:
+            self._refuse_while_seeding()
             step = int(self._live_state.get("step", 0))
             if step >= 3:
                 self._err("already_resolved", "这次冲突已经裁决过了", 409,
@@ -807,7 +946,11 @@ class PresenterService:
             if not entry or len(entry.get("claims", [])) < 2:
                 self._err("no_conflict", "账本里没有挂起的冲突", 409)
             if entry.get("resolved"):
-                self._err("already_resolved", "账本里这条冲突已经裁决过了", 409)
+                # 现场快照停在「冲突」(step 2)，但账本里这条冲突已经裁决过了
+                # （上一次裁决写库成功、快照没来得及落盘，或账本是在别处裁决的）。
+                # MemoraX 没有删除接口、账本里的裁决也不能撤销：不重复写库、也不让演示卡死，
+                # 把账本里已有的裁决认领回现场状态，补成第 3 步。
+                return self._adopt_ledger_resolution(entry, fact_key)
             claims = entry["claims"]
             winner_claim = payload.get("winner_claim")
             if winner_claim is None:
@@ -821,12 +964,23 @@ class PresenterService:
                 self._err("reason_too_short", "请写下裁决理由（至少 4 个字）", 400,
                           "裁决必须带理由，否则无法审计")
             resolver = str(payload.get("resolver") or case.get("default_resolver") or "pm").strip()[:40]
+            # 裁决人只能来自契约列出的身份（pm / human），不能由请求体随便伪装成别的 Agent（H3）
+            allowed_resolvers = {str(case.get("default_resolver") or "pm")}
+            for opt in (case.get("resolver_options") or []):
+                if isinstance(opt, dict) and opt.get("id"):
+                    allowed_resolvers.add(str(opt["id"]))
+            if resolver not in allowed_resolvers:
+                self._err("bad_resolver",
+                          f"裁决人只能是 {' / '.join(sorted(allowed_resolvers))}，收到 {resolver!r}",
+                          400)
             winner = claims[idx]
             # 裁决前先记一份检索快照：同一问题裁决后只剩裁决记录（呈现层的「结果变化」证据）
+            self._progress_set("resolve", "取裁决前检索快照", 0, 3)
             verify_query = self._verify_query(fact_key)
             before = [h for h in self.search_preview(verify_query)["hits"]
                       if h.get("fact_key") == fact_key]
             state_before = copy.deepcopy(self._live_state)
+            self._progress_set("resolve", "写入裁决记录（supersedes）", 1, 3)
             try:
                 # 1 号协议层：把结果写成新记录（supersedes=fact_key），等写入成功再返回。
                 # 幂等：上次可能已经写成功但现场快照没存下来，重试时 resolve_conflict 按同一胜者幂等返回
@@ -837,6 +991,7 @@ class PresenterService:
                 # 裁决写完必须清检索缓存，否则下面的 after 会命中裁决前缓存的 before
                 # （「裁决后检索只剩裁决记录」的证据就变成假的了）
                 self._invalidate(state=True, core=True)
+                self._progress_set("resolve", "核对裁决后检索对比", 2, 3)
                 after = [h for h in self.search_preview(verify_query)["hits"]
                          if h.get("fact_key") == fact_key]
                 now = _now_iso()
@@ -856,13 +1011,58 @@ class PresenterService:
             except Exception:
                 self._live_state = state_before
                 raise
+            finally:
+                self._progress_clear()
             self._log_event("resolve", fact_key=fact_key, winner=winner.get("claim"),
                             resolver=resolver, reason=reason)
             return {"ok": True, "step": 3, "resolution": copy.deepcopy(self._live_state["resolution"])}
 
+    def _adopt_ledger_resolution(self, entry, fact_key):
+        """账本已有裁决、现场快照还停在第 2 步时：把账本裁决认领为现场第 3 步。
+
+        只补 _live_state 并落盘快照；不写 MemoraX、不改账本。
+        preview_before 留 None：裁决前的检索结果已经无法复现，不拿现在的结果冒充。
+        """
+        resolved = entry.get("resolved") or {}
+        claims = entry.get("claims") or []
+        idx = resolved.get("winner_index")
+        winner = claims[idx] if isinstance(idx, int) and 0 <= idx < len(claims) else None
+        if winner is None:
+            winner = next((c for c in claims
+                           if self._same_claim(c.get("claim"), resolved.get("winner"))), None)
+            if winner is not None:
+                idx = claims.index(winner)
+        winner_claim = resolved.get("winner")
+        if winner_claim is None:
+            winner_claim = (winner or {}).get("claim")
+        resolution = {
+            "fact_key": fact_key,
+            "winner_index": idx if isinstance(idx, int) else 0,
+            "winner_claim": winner_claim,
+            "winner_agent_id": resolved.get("winner_agent_id") or (winner or {}).get("agent_id"),
+            "winner_source": resolved.get("winner_source") or (winner or {}).get("source"),
+            "resolver": resolved.get("resolver") or "pm",
+            "reason": resolved.get("reason") or "",
+            "at": resolved.get("at") or _now_iso(),
+            "supersedes": resolved.get("supersedes") or fact_key,
+            "resolution_task_id": resolved.get("resolution_task_id"),
+            "verify_query": self._verify_query(fact_key),
+            "preview_before": None,
+            "recovered": True,
+        }
+        self._live_state["resolution"] = resolution
+        self._live_state["step"] = 3
+        self._save_state()
+        self._log_event("resolve", fact_key=fact_key, winner=winner_claim,
+                        resolver=resolution["resolver"], reason=resolution["reason"],
+                        recovered=True)
+        return {"ok": True, "step": 3, "recovered": True,
+                "resolution": copy.deepcopy(resolution)}
+
     # ---------- 现场步骤：结果变化 ----------
     def step_outcome(self):
         with self._lock:
+            self._refuse_while_seeding()
             step = int(self._live_state.get("step", 0))
             if step >= 4:
                 return {"ok": True, "already": True, "step": step}
@@ -876,18 +1076,21 @@ class PresenterService:
             now = _now_iso()
             self._invalidate(state=True, core=True)
             state_before = copy.deepcopy(self._live_state)
+            self._progress_set("outcome", "写入 v2 定稿（budget_final）", 0, 1)
             try:
                 for f in cfg.get("forget", []):
                     # 幂等：上次已经软删除过的不再重复记
                     if not store.is_archived(f["fact_key"]):
                         store.forget(f["fact_key"], reason=f["reason"])
                     self._live_state["forgotten"].append({"fact_key": f["fact_key"], "reason": f["reason"], "at": now})
+                self._progress_set("outcome", "写入 v2 定稿（budget_final）", 0, 1)
                 for f in cfg["facts"]:
                     if not self._fact_already(f["fact_key"], f["claim"]):
                         store.write_core(f["content"], agent_id=f.get("agent_id", "writer"),
                                          session_id=f.get("session_id", "live-writer"),
                                          fact_key=f["fact_key"], source=f["source"], claim=f["claim"],
                                          check_conflict=False)
+                    self._progress_set("outcome", "写入 v2 定稿（budget_final）", 1, 1)
                     self._live_state["live_facts"].append({
                         "fact_key": f["fact_key"], "agent_id": f.get("agent_id", "writer"), "at": now,
                     })
@@ -902,6 +1105,8 @@ class PresenterService:
             except Exception:
                 self._live_state = state_before
                 raise
+            finally:
+                self._progress_clear()
             self._log_event("outcome", winner=winner, new_facts=[f["fact_key"] for f in cfg["facts"]])
             return {"ok": True, "already": False, "step": 4, "winner": winner}
 
@@ -966,8 +1171,8 @@ class PresenterService:
         （否则既会读到真库，又会烧配额）。沙盘只用来回答「没有记忆时 Agent 会说什么」。
         """
         from src.fake_memorax import FakeMemorax
-        return MemoryStore(client=FakeMemorax(), ledger_path=ledger_path,
-                           app_id=getattr(self.store, "app_id", None))
+        return AclStore(MemoryStore(client=FakeMemorax(), ledger_path=ledger_path,
+                                    app_id=getattr(self.store, "app_id", None)))
 
     def day_one(self, question=None, agent_id=None, claim=None):
         """同一个问题问三遍：空库（空实现测试）/ 第 1 天（只有 1 条记忆）/ 当前演示库。
@@ -977,6 +1182,18 @@ class PresenterService:
         - question 为空时用预置的第一道题；agent_id 不合法回退到该题的角色。
         - claim 是「第 1 天手动写下的第一条记忆」的说法（不传或空串用默认值）。
         """
+        # 真实分场下沙盘 store 是普通 MemoryStore，直接用 1 号模块级命名空间：
+        # 整段 day_one 拿住这一场的命名空间（ns_guard），沙盘的写和读才会落在同一个命名空间里。
+        # 锁顺序必须是「先服务锁、后命名空间锁」：step/outcome 等路径是持 _lock 再调 store 拿
+        # _NS_LOCK（即 ns_guard）；若这里反过来先拿 _NS_LOCK 再等 _lock，两个线程会互相死等。
+        guard = getattr(self.store, "ns_guard", None)
+        with self._lock:
+            if guard is None:
+                return self._day_one_locked(question, agent_id, claim)
+            with guard():
+                return self._day_one_locked(question, agent_id, claim)
+
+    def _day_one_locked(self, question=None, agent_id=None, claim=None):
         with self._lock:
             # 只接受字符串（数字 / 数组 / 对象一律当没传，走默认值），避免把脏输入拼进检索
             q = (question if isinstance(question, str) else "").strip()
@@ -986,7 +1203,10 @@ class PresenterService:
                 self._err("question_too_long", f"问题最多 {DAY_ONE_MAX_Q} 个字", 400)
             aid = (agent_id if isinstance(agent_id, str) else "").strip()
             if aid not in _DAY_ONE_AGENTS:
-                aid = DAY_ONE_QUESTIONS[0]["agent"]
+                # 预置题按契约里标的角色答（预算→pm / 用户→researcher / 立项书→writer）；
+                # 自定义问题或未知角色回退到默认题的角色（pm）
+                aid = next((x["agent"] for x in DAY_ONE_QUESTIONS if x["question"] == q),
+                           DAY_ONE_QUESTIONS[0]["agent"])
             first_claim = ((claim if isinstance(claim, str) else "").strip()[:DAY_ONE_MAX_CLAIM]
                            or DAY_ONE_DEFAULT_CLAIM)
 
@@ -1045,6 +1265,11 @@ class PresenterService:
 
     # ---------- 重置（只允许离线模式：MemoraX 没有删除接口，真服务数据删不掉）----------
     def reset(self):
+        """离线模式彻底重来：与并发请求串行（持服务锁），避免一边 reset 一边有人读/写账本。"""
+        with self._lock:
+            return self._reset_locked()
+
+    def _reset_locked(self):
         """离线模式彻底重来：把临时账本清空重写（不删文件，直接覆盖为空白账本）→ 按预置历史重新灌一份，回到第 0 步。
 
         真实模式拒绝（MemoraX 没有删除接口，已写入的记忆删不掉）。
@@ -1063,11 +1288,23 @@ class PresenterService:
                         f.write("[]" if p == self.log_path else "{}")
                 except OSError:
                     pass
-        # 重建离线假服务并重新灌预置历史
-        from src.fake_memorax import FakeMemorax
+        # 重建离线假服务并重新灌预置历史（记忆落盘文件也清空，免得下次重启读回旧数据）
         from scripts import seed_history
-        fresh = MemoryStore(client=FakeMemorax(), ledger_path=ledger_path,
+        fake_path = getattr(self.store, "fake_mem_path", None)
+        if fake_path:
+            try:
+                with open(fake_path, "w", encoding="utf-8") as f:
+                    f.write("{}")
+            except OSError:
+                pass
+        fake_cls = type(self.store.client)
+        try:
+            client = fake_cls(path=fake_path) if fake_path else fake_cls()
+        except TypeError:
+            client = fake_cls()
+        fresh = MemoryStore(client=client, ledger_path=ledger_path,
                             app_id=getattr(self.store, "app_id", "t7-agent-memory"))
+        fresh.fake_mem_path = fake_path
         seed_history.seed(fresh, seed_history.SEED_NAME,
                           now=datetime.now(timezone.utc) - timedelta(days=1), log=lambda *_: None)
         self.store = fresh

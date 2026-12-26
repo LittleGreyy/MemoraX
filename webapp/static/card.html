@@ -165,8 +165,8 @@
       <table>
         <thead><tr><th style="width:76px">域</th><th>存什么</th><th style="width:96px">谁能读</th></tr></thead>
         <tbody>
-          <tr><td><b>共享核心记忆</b></td><td>项目事实、决策、约束、未决问题（<span class="mono">user_id=t7-mem-v8-core</span>，可用 T7_SHARED_USER 覆盖）</td><td>所有 Agent</td></tr>
-          <tr><td><b>私有专项记忆</b></td><td>各自的过程草稿、原始材料（<span class="mono">user_id=t7-mem-v8-private-{agent}</span>，可用 T7_PRIVATE_PREFIX 覆盖）</td><td>仅自己</td></tr>
+          <tr><td><b>共享核心记忆</b></td><td>项目事实、决策、约束、未决问题（<span class="mono">user_id</span> 按场次隔离：脚本默认 <span class="mono">t7-mem-v8-core</span>、可 T7_SHARED_USER 覆盖；Web 真实模式 <span class="mono">t7-mem-&lt;key_fp&gt;-r&lt;N&gt;-core</span>）</td><td>所有 Agent</td></tr>
+          <tr><td><b>私有专项记忆</b></td><td>各自的过程草稿、原始材料（脚本 <span class="mono">t7-mem-v8-private-{agent}</span>；Web 真实模式 <span class="mono">t7-mem-&lt;key_fp&gt;-r&lt;N&gt;-private-{agent}</span>）</td><td>仅自己</td></tr>
           <tr><td><b>交接包</b></td><td>压缩后的结构化摘要（3–5 条核心记忆 + 7 个固定字段）</td><td>仅接手方</td></tr>
           <tr><td><b>冲突账本</b></td><td>同一事实的两种说法、证据、裁决结果（<span class="mono">conflict_ledger.json</span>）</td><td>裁决者 / 呈现层</td></tr>
         </tbody>
@@ -275,11 +275,11 @@
     var conf = (state.conflicts || {})[state.conflict_case.fact_key] || null;
     var res = state.resolution || null;
     var step = state.step || 0;
-    document.getElementById("h-mode").textContent = state.mode === "live" ? "真实服务 · MemoraxClient" : "离线演示 · FakeMemorax + 预置历史";
+    document.getElementById("h-mode").textContent = state.mode === "live" ? "真实服务 · MemoraxClient" : "离线模拟 · FakeMemorax（非真实 MemoraX）";
     document.getElementById("h-time").textContent = fmt(state.generated_at);
     document.getElementById("d-mode").textContent = state.mode === "live"
-      ? "当前运行模式：真实服务（app_id=" + (state.app_id || "") + "），写入与检索调用真实 MemoraX；真实模式不提供重置（MemoraX 没有删除接口）。"
-      : "当前运行模式：离线演示（1 号 FakeMemorax 假服务 + 独立账本 conflict_ledger.web.json），走真实 MemoryStore 代码路径，可重置。";
+      ? "当前运行模式：真实服务（app_id=" + (state.app_id || "") + "），写入与检索真连 MemoraX；按 Key 分场，可在页面「新开一场」。"
+      : "当前运行模式：离线模拟（1 号 FakeMemorax 本地假服务 + 独立账本 conflict_ledger.web.json），走同一套 MemoryStore 代码路径，可重置；它不是 MemoraX 真实返回，只用于测试与断网兜底。";
 
     // 演示路径四步
     var steps = [
@@ -340,7 +340,9 @@
     document.getElementById("k-arch").textContent = sm.archived_count;
   }
 
-  fetch("/api/state").then(function (r) { return r.json(); }).then(fill).catch(function (e) {
+  // 页面令牌由服务端注入 <meta name="memorax-token">；带控制台视角才返回私有 / 交接正文
+  var API_TOKEN = ((document.querySelector('meta[name="memorax-token"]') || {}).content || "").trim();
+  fetch("/api/state", { headers: { "X-MemoraX-Token": API_TOKEN, "X-MemoraX-Scope": "console" } }).then(function (r) { return r.json(); }).then(fill).catch(function (e) {
     document.getElementById("h-mode").textContent = "加载失败：" + (e && e.message || "未知错误");
   });
 })();

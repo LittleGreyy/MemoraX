@@ -20,3 +20,6 @@ conflict_ledger.web*.json
 
 # 桌面启动器写的服务日志
 .webapp-server.log
+
+# 真实模式分场：每个 Key 每场一个独立目录（账本 / 现场快照 / 进度 meta），只在本地
+runs/
